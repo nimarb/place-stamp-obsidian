@@ -6,7 +6,6 @@ const packages = [
   "@lezer/common",
   "@lezer/highlight",
   "@lezer/markdown",
-  "style-mod",
   "fflate",
   "yaml",
 ];
