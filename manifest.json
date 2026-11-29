@@ -1,0 +1,9 @@
+{
+  "id": "place-stamp",
+  "name": "Place Stamp",
+  "version": "0.1.0",
+  "minAppVersion": "1.11.4",
+  "description": "Fill city and country placeholders with the current place.",
+  "author": "Place Stamp contributors",
+  "isDesktopOnly": false
+}

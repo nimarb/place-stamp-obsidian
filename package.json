@@ -1,0 +1,23 @@
+{
+  "name": "place-stamp",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "format": "bun fmt src scripts tests package.json manifest.json tsconfig.json",
+    "typecheck": "bun check && bun check -p tests",
+    "build": "bun check && bun scripts/build.ts",
+    "data:generate": "bun scripts/generate-geonames.ts",
+    "package": "bun run build --zip"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "obsidian": "1.11.4"
+  },
+  "dependencies": {
+    "@lezer/markdown": "1.8.2",
+    "fflate": "0.8.3",
+    "yaml": "2.9.1"
+  }
+}
