@@ -9,7 +9,8 @@
     "typecheck": "bun check && bun check -p tests",
     "build": "bun check && bun scripts/build.ts",
     "data:generate": "bun scripts/generate-geonames.ts",
-    "package": "bun run build --zip"
+    "package": "bun run build --zip",
+    "create-release": "bun scripts/create-release.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
