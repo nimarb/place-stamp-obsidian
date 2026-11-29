@@ -5,6 +5,7 @@ import { defaultLinkFormat, linkFormatError } from "./tokens";
 import {
   checkMappingCount,
   maxWifiMappings,
+  mappingSsid,
   readMappings,
   validSsid,
   type WifiMapping,
@@ -74,9 +75,9 @@ export class VaultSettings {
           throw new Error(
             "The mapping list changed. Review the current list and retry.",
           );
-        const index = raw.findIndex((row) => row?.ssid === ssid);
+        const index = raw.findIndex((row) => mappingSsid(row) === ssid);
         if (index < 0) throw new Error("The mapping was already removed.");
-        data.wifiMappings = [...raw.slice(0, index), ...raw.slice(index + 1)];
+        data.wifiMappings = raw.filter((_, i) => i !== index);
         return true;
       });
     }
@@ -231,7 +232,7 @@ export class VaultSettings {
       if (!path && Array.isArray(stored) && stored.length > maxWifiMappings)
         this.overflowSsids = stored
           .slice(0, maxWifiMappings)
-          .map((row) => row?.ssid)
+          .map(mappingSsid)
           .filter(validSsid);
     }
     this.wifiNote = path;

@@ -13,9 +13,17 @@ export function checkMappingCount(count: number) {
 export type WifiMapping = PlaceRef & { ssid: string };
 
 // Obsidian supplies CommonJS on desktop. Resolve native modules only inside that branch.
-declare const require: NodeJS.Require;
-// Defer native imports to Obsidian's desktop loader. Bun's browser target stubs static built-ins.
-function desktopRequire(name: "node:child_process" | "node:process") {
+interface DesktopModules {
+  "node:child_process": typeof import("node:child_process");
+  "node:process": typeof import("node:process");
+}
+declare function require<K extends keyof DesktopModules>(
+  name: K,
+): DesktopModules[K];
+// Keep the module name dynamic so Bun's browser target leaves the desktop loader intact.
+function desktopRequire<K extends keyof DesktopModules>(
+  name: K,
+): DesktopModules[K] {
   return require(name);
 }
 export function validSsid(value: unknown): value is string {
@@ -23,10 +31,17 @@ export function validSsid(value: unknown): value is string {
     typeof value === "string" &&
     value.length > 0 &&
     value.length <= 32 &&
-    !/[\u0000-\u001f\u007f\ufffd]/u.test(value) &&
+    !Array.from(value).some(
+      (ch) => ch.charCodeAt(0) < 32 || ch === "\u007f" || ch === "\ufffd",
+    ) &&
     new TextEncoder().encode(value).length <= 32 &&
     !["<redacted>", "<unknown ssid>"].includes(value.toLowerCase())
   );
+}
+
+export function mappingSsid(row: unknown): string | undefined {
+  if (row && typeof row === "object" && "ssid" in row && validSsid(row.ssid))
+    return row.ssid;
 }
 
 export function readMappings(value: unknown): WifiMapping[] {
@@ -35,8 +50,8 @@ export function readMappings(value: unknown): WifiMapping[] {
   const result = new Map<string, WifiMapping>();
   for (const row of value) {
     const ref = readPlaceRef(row);
-    if (ref && validSsid(row.ssid))
-      result.set(row.ssid, { ssid: row.ssid, ...ref });
+    const ssid = mappingSsid(row);
+    if (ref && ssid) result.set(ssid, { ssid, ...ref });
   }
   return Array.from(result.values());
 }
@@ -83,8 +98,7 @@ function nmcliSsid(output: string) {
 }
 
 async function outputOf(file: string, args: string[]) {
-  const { execFile }: typeof import("node:child_process") =
-    desktopRequire("node:child_process");
+  const { execFile } = desktopRequire("node:child_process");
   return new Promise<string>((resolve, reject) => {
     execFile(
       file,
@@ -95,7 +109,8 @@ async function outputOf(file: string, args: string[]) {
         maxBuffer: 64 * 1024,
         windowsHide: true,
       },
-      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+      (error, stdout) =>
+        error ? reject(new Error(error.message)) : resolve(stdout),
     );
   });
 }
@@ -117,8 +132,7 @@ export async function connectedSsid(
       return validSsid(name) ? name : undefined;
     }
     if (platform.isWin) {
-      const { env }: typeof import("node:process") =
-        desktopRequire("node:process");
+      const { env } = desktopRequire("node:process");
       if (!env.SystemRoot) return;
       const output = await outputOf(
         env.SystemRoot + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",

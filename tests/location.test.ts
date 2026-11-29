@@ -1,6 +1,16 @@
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { geoJSProvider, parseGeoJS } from "../src/geojs";
 import { resolveNames } from "../src/geonames";
+
+beforeAll(() => {
+  Object.defineProperty(globalThis, "window", {
+    value: { setTimeout, clearTimeout },
+    configurable: true,
+  });
+});
+afterAll(() => {
+  Reflect.deleteProperty(globalThis, "window");
+});
 
 const berlin = {
   country_code: "DE",

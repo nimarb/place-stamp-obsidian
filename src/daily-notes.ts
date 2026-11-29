@@ -9,7 +9,18 @@ import {
 // Daily Notes exposes no public creation hook. Keep its two internal methods here.
 type DailyDate = { isSame(value: number, unit: "day"): boolean };
 interface DailyNotes {
-  getDailyNote(date?: DailyDate): Promise<TFile | null | undefined>;
+  app: App;
+  getDailyNote: (
+    this: DailyNotes,
+    date?: DailyDate,
+  ) => Promise<TFile | null | undefined>;
+}
+// Inherit the host object, shadowing only the members used for this invocation.
+function withMembers<T extends object>(base: T, overrides: Partial<T>): T {
+  const derived = Object.create(base) as T;
+  for (const [key, value] of Object.entries(overrides))
+    Object.defineProperty(derived, key, { value });
+  return derived;
 }
 interface DailyHost extends App {
   internalPlugins?: {
@@ -42,9 +53,9 @@ export function hookDailyNotes(
   let enabled = true;
   let pending: TFile | undefined;
   let filling: TFile | undefined;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let timeout: number | undefined;
   function clearPending() {
-    clearTimeout(timeout);
+    window.clearTimeout(timeout);
     pending = undefined;
   }
   function opened(file: TFile | null) {
@@ -71,35 +82,31 @@ export function hookDailyNotes(
     clearPending();
     // Only this invocation sees the wrapped file manager. Sync and concurrent vault
     // writes keep using the original manager, even while Daily Notes reads its template.
-    const scopedManager = Object.create(manager, {
-      createNewMarkdownFile: {
-        value: async (
-          ...args: Parameters<typeof manager.createNewMarkdownFile>
-        ) => {
-          const file = await manager.createNewMarkdownFile(...args);
-          const [folder, title, template] = args;
-          if (
-            enabled &&
-            typeof template === "string" &&
-            template.includes("{{place-stamp:") &&
-            file.path ===
-              normalizePath((folder?.path ?? "/") + "/" + title + ".md")
-          ) {
-            clearPending();
-            pending = file;
-            // A background caller (e.g. daily:read) can create a journal without opening it.
-            // Discard that handoff instead of stamping it on a later visit.
-            timeout = setTimeout(clearPending, 30_000);
-            if (app.workspace.activeEditor?.file === file) opened(file);
-          }
-          return file;
-        },
+    const scopedManager = withMembers(manager, {
+      createNewMarkdownFile: async (
+        ...args: Parameters<typeof manager.createNewMarkdownFile>
+      ) => {
+        const file = await manager.createNewMarkdownFile(...args);
+        const [folder, title, template] = args;
+        if (
+          enabled &&
+          typeof template === "string" &&
+          template.includes("{{place-stamp:") &&
+          file.path ===
+            normalizePath((folder?.path ?? "/") + "/" + title + ".md")
+        ) {
+          clearPending();
+          pending = file;
+          // A background caller (e.g. daily:read) can create a journal without opening it.
+          // Discard that handoff instead of stamping it on a later visit.
+          timeout = window.setTimeout(clearPending, 30_000);
+          if (app.workspace.activeEditor?.file === file) opened(file);
+        }
+        return file;
       },
     });
-    const scopedApp = Object.create(app, {
-      fileManager: { value: scopedManager },
-    });
-    const scopedDaily = Object.create(this, { app: { value: scopedApp } });
+    const scopedApp = withMembers(app, { fileManager: scopedManager });
+    const scopedDaily = withMembers(this, { app: scopedApp });
     return original.apply(scopedDaily, args);
   }
 

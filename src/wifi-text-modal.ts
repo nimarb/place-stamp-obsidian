@@ -32,6 +32,7 @@ export class WifiTextModal extends Modal {
     );
 
     const field = contentEl.createEl("textarea", {
+      cls: "place-stamp-mappings",
       attr: {
         "aria-label": "Wi-Fi mappings",
         rows: "8",
@@ -39,7 +40,6 @@ export class WifiTextModal extends Modal {
         placeholder: "Home: Munich, DE",
       },
     });
-    field.setCssStyles({ width: "100%", fontFamily: "var(--font-monospace)" });
     field.value = raw ?? codec.format(original);
     const status = contentEl.createDiv({ attr: { role: "status" } });
     const clipboard = field.ownerDocument.defaultView?.navigator.clipboard;

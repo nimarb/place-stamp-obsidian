@@ -74,10 +74,12 @@ export async function setup(
     extension: "md",
     stat: { size: new TextEncoder().encode(initial).length },
   };
-  const templateFile = {
+  class MockFile {}
+  const templateFile = Object.assign(new MockFile(), {
+    extension: "md",
     path: "templates/Place Stamp.md",
     basename: "Place Stamp",
-  };
+  });
   let templateText = template;
   const ctx = { file, editor };
   let rendered = initial;
@@ -138,6 +140,8 @@ export async function setup(
       on: () => ({}),
       getFileByPath: (key: string) => (key === path ? file : null),
       getAbstractFileByPath: () => file,
+      getFolderByPath: (path: string) =>
+        path === "templates" ? { children: [templateFile] } : null,
       getMarkdownFiles: () => [file, templateFile],
       read: async (target: typeof file) =>
         target === file ? initial : templateText,
@@ -223,6 +227,13 @@ export async function setup(
       return {
         normalizePath: (path: string) =>
           path.split("/").filter(Boolean).join("/"),
+        TFile: MockFile,
+        Vault: {
+          recurseChildren: (
+            folder: { children: MockFile[] },
+            visit: (child: MockFile) => void,
+          ) => folder.children.forEach(visit),
+        },
         Platform: {
           isDesktopApp: radio?.os !== "mobile",
           isMacOS: radio?.os === "mac" || radio?.os === "mobile",
@@ -246,8 +257,7 @@ export async function setup(
     Event,
     queueMicrotask,
     atob,
-    setTimeout,
-    clearTimeout,
+    window: { setTimeout, clearTimeout },
     TextDecoder,
     TextEncoder,
   });

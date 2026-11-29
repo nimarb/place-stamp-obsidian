@@ -31,7 +31,8 @@ const radians = Math.PI / 180;
 
 export function unpack<T>(encoded: string): T {
   const bytes = Uint8Array.from(atob(encoded), (ch) => ch.charCodeAt(0));
-  return JSON.parse(strFromU8(gunzipSync(bytes)));
+  // The build generates these bundled tables from the typed GeoNames and boundary rows.
+  return JSON.parse(strFromU8(gunzipSync(bytes))) as T;
 }
 function choice(code: string, [id, city, , , admin]: City): CityChoice {
   return {

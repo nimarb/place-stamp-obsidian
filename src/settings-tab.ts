@@ -1,11 +1,17 @@
-import { normalizePath, Notice, PluginSettingTab, Setting } from "obsidian";
+import {
+  normalizePath,
+  Notice,
+  PluginSettingTab,
+  Setting,
+  type SettingDefinitionRender,
+} from "obsidian";
 import type PlaceStampPlugin from "./main";
 import { createCityIdLookup } from "./geonames";
 import { resolveRef } from "./chosen-place";
 import { formatPlaceName, linkFormatError } from "./tokens";
 import { maxWifiMappings, validSsid } from "./wifi";
 import { WifiTextModal } from "./wifi-text-modal";
-import { permissionKey, folderKey } from "./device-settings";
+import { permissionKey, folderKey, templateFolder } from "./device-settings";
 
 export const disclosure =
   "Use GeoJS.io to estimate your location from your public IP. The order of precedence becomes: note coordinates, your manual override, mapped Wi-Fi then GeoJS.";
@@ -24,20 +30,63 @@ export class PlaceStampSettings extends PluginSettingTab {
   }
 
   private wifiEditor?: WifiTextModal;
-  refresh?: () => void;
+  private readonly refreshers = new Set<() => void>();
+
+  refresh() {
+    for (const update of this.refreshers) update();
+  }
+
+  private onRefresh(update: () => void) {
+    this.refreshers.add(update);
+    return () => {
+      this.refreshers.delete(update);
+    };
+  }
   hide() {
     this.wifiEditor?.close();
     this.wifiEditor = undefined;
-    this.refresh = undefined;
+    this.refreshers.clear();
   }
 
-  display() {
-    const { containerEl, app } = this;
-    containerEl.empty();
-    const daily = new Setting(containerEl).setName(
-      "Fill location in new daily notes",
-    );
-    let refreshDaily: () => void;
+  getSettingDefinitions() {
+    return [
+      {
+        name: "Fill location in new daily notes",
+        render: (row) => this.daily(row),
+      },
+      {
+        name: "Allow GeoJS on this device",
+        desc: disclosure,
+        render: (row) => this.geojs(row),
+      },
+      {
+        name: "Path to place notes",
+        aliases: ["link format", "city", "country"],
+        render: (row) => this.format(row),
+      },
+      { name: "Template folder", render: (row) => this.folder(row) },
+      {
+        name: "Wi-Fi mappings",
+        aliases: [
+          "SSID",
+          "mapping storage",
+          "mapping list",
+          "link a note",
+          "edit as text",
+          "validate mappings",
+        ],
+        render: (row) => this.mappings(row),
+      },
+      { name: "Add Wi-Fi network", render: (row) => this.addNetwork(row) },
+      {
+        name: "Location data credits",
+        render: (row) => this.credits(row.descEl),
+      },
+    ] satisfies SettingDefinitionRender[];
+  }
+
+  private daily(daily: Setting) {
+    let refreshDaily!: () => void;
     daily.addToggle((toggle) => {
       refreshDaily = () => {
         const enabled = this.placeStamp.settings.autoFillDailyNotes;
@@ -59,17 +108,19 @@ export class PlaceStampSettings extends PluginSettingTab {
         refreshDaily();
       });
     });
-    new Setting(containerEl)
-      .setName("Allow GeoJS on this device")
-      .setDesc(disclosure)
-      .addToggle((t) =>
-        t
-          .setValue(app.loadLocalStorage(permissionKey) === true)
-          .onChange((value) => app.saveLocalStorage(permissionKey, value)),
-      );
-    const formatSetting = new Setting(containerEl).setName(
-      "Path to place notes",
+    return this.onRefresh(refreshDaily);
+  }
+
+  private geojs(row: Setting) {
+    const { app } = this;
+    row.addToggle((t) =>
+      t
+        .setValue(app.loadLocalStorage(permissionKey) === true)
+        .onChange((value) => app.saveLocalStorage(permissionKey, value)),
     );
+  }
+
+  private format(formatSetting: Setting) {
     const help = formatSetting.descEl;
     help.appendText("Use ");
     help.createEl("code", { text: "{{name}}" });
@@ -92,7 +143,7 @@ export class PlaceStampSettings extends PluginSettingTab {
     const linkExample = example("[[{{place-stamp:city}}]]");
     const pathExample = example("{{place-stamp:city-full}}");
     example("{{place-stamp:city}}").setText("Munich");
-    let refreshFormat: () => void;
+    let refreshFormat!: () => void;
     formatSetting.addText((input) => {
       const showPreview = (value: string) => {
         const error = linkFormatError(value);
@@ -141,14 +192,18 @@ export class PlaceStampSettings extends PluginSettingTab {
         }
       });
     });
-    new Setting(containerEl)
-      .setName("Template folder")
+    return this.onRefresh(refreshFormat);
+  }
+
+  private folder(row: Setting) {
+    const { app } = this;
+    row
       .setDesc(
         "Choose templates from this folder. Place Stamp protects the template files.",
       )
       .addText((t) =>
         t
-          .setValue(app.loadLocalStorage(folderKey) ?? "templates")
+          .setValue(templateFolder(app))
           .onChange((value) =>
             app.saveLocalStorage(
               folderKey,
@@ -156,7 +211,13 @@ export class PlaceStampSettings extends PluginSettingTab {
             ),
           ),
       );
-    new Setting(containerEl).setName("Wi-Fi mappings").setHeading();
+  }
+
+  private mappings(row: Setting) {
+    const { app } = this;
+    row.setHeading();
+    row.settingEl.addClass("place-stamp-mapping-section");
+    const containerEl = row.settingEl.createDiv();
     const storage = containerEl.createDiv();
     const list = containerEl.createDiv();
     const renderMappings = () => {
@@ -220,7 +281,7 @@ export class PlaceStampSettings extends PluginSettingTab {
               this.wifiEditor = new WifiTextModal(
                 app,
                 this.placeStamp.settings,
-                () => this.refresh?.(),
+                () => this.refresh(),
               );
               this.wifiEditor.open();
             }),
@@ -279,9 +340,17 @@ export class PlaceStampSettings extends PluginSettingTab {
           );
       }
     };
+    renderMappings();
+    const unsubscribe = this.onRefresh(renderMappings);
+    return () => {
+      unsubscribe();
+      containerEl.remove();
+    };
+  }
+
+  private addNetwork(row: Setting) {
     let ssid = "";
-    new Setting(containerEl)
-      .setName("Add Wi-Fi network")
+    row
       .setDesc(
         "Enter the exact, case-sensitive Wi-Fi name, then choose a city or enter your own.",
       )
@@ -297,15 +366,12 @@ export class PlaceStampSettings extends PluginSettingTab {
             return;
           }
           await this.placeStamp.chooseMappingCity(ssid);
-          renderMappings();
+          this.refresh();
         }),
       );
-    renderMappings();
-    this.refresh = () => {
-      refreshDaily();
-      refreshFormat();
-      renderMappings();
-    };
+  }
+
+  private credits(containerEl: HTMLElement) {
     containerEl.createEl("p", {
       text: "Place names from GeoNames (CC BY 4.0). Filtered cities, region and country names. Country boundaries from Natural Earth (public domain).",
     });

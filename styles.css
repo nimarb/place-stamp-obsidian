@@ -1,0 +1,8 @@
+.place-stamp-mappings {
+  width: 100%;
+  font-family: var(--font-monospace);
+}
+
+.place-stamp-mapping-section {
+  display: block;
+}
