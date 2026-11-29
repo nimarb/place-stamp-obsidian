@@ -3,7 +3,7 @@ import {
   Notice,
   PluginSettingTab,
   Setting,
-  type SettingDefinitionRender,
+  type SettingDefinition,
 } from "obsidian";
 import type PlaceStampPlugin from "./main";
 import { createCityIdLookup } from "./geonames";
@@ -30,9 +30,23 @@ export class PlaceStampSettings extends PluginSettingTab {
   }
 
   private wifiEditor?: WifiTextModal;
+  private pendingNotePath = "";
+
+  // The file control edits a draft. Only the Link note action may write to the vault.
+  getControlValue(key: string): unknown {
+    if (key === "pendingNotePath") return this.pendingNotePath;
+    return super.getControlValue(key);
+  }
+
+  setControlValue(key: string, value: unknown) {
+    if (key !== "pendingNotePath") return super.setControlValue(key, value);
+    this.pendingNotePath = typeof value === "string" ? value : "";
+  }
+
   private readonly refreshers = new Set<() => void>();
 
   refresh() {
+    this.refreshDomState();
     for (const update of this.refreshers) update();
   }
 
@@ -45,6 +59,7 @@ export class PlaceStampSettings extends PluginSettingTab {
   hide() {
     this.wifiEditor?.close();
     this.wifiEditor = undefined;
+    this.pendingNotePath = "";
     this.refreshers.clear();
   }
 
@@ -66,6 +81,24 @@ export class PlaceStampSettings extends PluginSettingTab {
       },
       { name: "Template folder", render: (row) => this.folder(row) },
       {
+        name: "Wi-Fi mapping note",
+        desc: "Choose a Markdown note to store your Wi-Fi mappings.",
+        visible: () => !this.placeStamp.settings.wifiNote,
+        control: {
+          type: "file",
+          key: "pendingNotePath",
+          placeholder: "Choose a note",
+          filter: (file) => file.extension === "md",
+        },
+      },
+      {
+        name: "Link note",
+        desc: "Merge your current Wi-Fi mappings into the selected note.",
+        visible: () => !this.placeStamp.settings.wifiNote,
+        disabled: () => !this.pendingNotePath,
+        action: () => void this.linkSelectedNote(),
+      },
+      {
         name: "Wi-Fi mappings",
         aliases: [
           "SSID",
@@ -82,7 +115,7 @@ export class PlaceStampSettings extends PluginSettingTab {
         name: "Location data credits",
         render: (row) => this.credits(row.descEl),
       },
-    ] satisfies SettingDefinitionRender[];
+    ] satisfies SettingDefinition[];
   }
 
   private daily(daily: Setting) {
@@ -213,6 +246,15 @@ export class PlaceStampSettings extends PluginSettingTab {
       );
   }
 
+  private async linkSelectedNote() {
+    try {
+      await this.placeStamp.settings.linkNote(this.pendingNotePath);
+    } catch (error) {
+      reportSaveFailure(error);
+    }
+    this.refresh();
+  }
+
   private mappings(row: Setting) {
     const { app } = this;
     row.setHeading();
@@ -223,9 +265,9 @@ export class PlaceStampSettings extends PluginSettingTab {
     const renderMappings = () => {
       storage.empty();
       const { wifiNote, mappingError } = this.placeStamp.settings;
-      const source = new Setting(storage).setName("Mapping storage");
       if (wifiNote) {
-        source
+        new Setting(storage)
+          .setName("Mapping storage")
           .setDesc(wifiNote)
           .addButton((b) =>
             b.setButtonText("Open note").onClick(async () => {
@@ -251,19 +293,8 @@ export class PlaceStampSettings extends PluginSettingTab {
                 } catch (error) {
                   reportSaveFailure(error);
                 }
-                renderMappings();
+                this.refresh();
               }),
-          );
-      } else {
-        source
-          .setDesc(
-            "You can link an Obsidian note as the source for the WiFi mapping. Linking adds your current mappings to the note.",
-          )
-          .addButton((b) =>
-            b.setButtonText("Link a note…").onClick(async () => {
-              await this.placeStamp.chooseMappingNote();
-              renderMappings();
-            }),
           );
       }
       const controls = new Setting(storage)

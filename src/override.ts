@@ -11,15 +11,15 @@ export function readOverride(raw: unknown, now = Date.now()): OverrideStatus {
   const ref = readPlaceRef(raw);
   if (
     !ref ||
-    (expiresAt != null &&
+    (expiresAt !== null &&
       (typeof expiresAt !== "number" ||
         !Number.isFinite(new Date(expiresAt).getTime())))
   )
     return { status: "unavailable" };
-  if (expiresAt != null && expiresAt <= now) return { status: "expired" };
+  if (expiresAt !== null && expiresAt <= now) return { status: "expired" };
   const place = resolveRef(ref);
   return place
-    ? { status: "active", place, expiresAt: expiresAt ?? null }
+    ? { status: "active", place, expiresAt }
     : { status: "unavailable" };
 }
 

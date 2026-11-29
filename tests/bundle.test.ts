@@ -84,7 +84,10 @@ test("automatic daily fills use offline sources and respect the device's GeoJS o
   expect(noConsent.saves).toBe(0);
   expect(noConsent.notices.pop()).toContain("Set a place override");
   const local = new Map([
-    ["place-stamp:place-override", { countryCode: "DE", cityId: 2867714 }],
+    [
+      "place-stamp:place-override",
+      { countryCode: "DE", cityId: 2867714, expiresAt: null },
+    ],
   ]);
   const host = await setup(template, "journals/today.md", null, false, local, {
     os: "mobile",
@@ -493,7 +496,7 @@ test("daily autofill leaves resource placeholders alone and ignores an unsafe sy
   const local = new Map([
     [
       "place-stamp:place-override",
-      { customCity: "FixtureCity", countryCode: "DE" },
+      { customCity: "FixtureCity", countryCode: "DE", expiresAt: null },
     ],
   ]);
   const host = await setup(

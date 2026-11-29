@@ -42,41 +42,13 @@ export class WifiTextModal extends Modal {
     });
     field.value = raw ?? codec.format(original);
     const status = contentEl.createDiv({ attr: { role: "status" } });
-    const clipboard = field.ownerDocument.defaultView?.navigator.clipboard;
     const actions = contentEl.createDiv({ cls: "modal-button-container" });
-    const copy = new ButtonComponent(actions)
-      .setButtonText("Copy all")
-      .onClick(async () => {
-        try {
-          if (!clipboard) throw Error();
-          await clipboard.writeText(field.value);
-          status.setText("Copied all mappings.");
-        } catch {
-          field.focus();
-          field.select();
-          status.setText("Text selected. Use your device’s Copy command.");
-        }
-      });
-    const paste = new ButtonComponent(actions)
-      .setButtonText("Paste all")
-      .onClick(async () => {
-        const before = field.value;
-        try {
-          if (!clipboard) throw Error();
-          const text = await clipboard.readText();
-          if (!field.isConnected || field.readOnly || field.value !== before)
-            return;
-          if (!text) {
-            status.setText("The clipboard has no text to paste.");
-            return;
-          }
-          field.value = text;
-          status.setText("Pasted. Choose Save mappings to apply your edits.");
-        } catch {
-          field.focus();
-          field.select();
-          status.setText("Use your device’s Paste command in the text box.");
-        }
+    const selectAll = new ButtonComponent(actions)
+      .setButtonText("Select all")
+      .onClick(() => {
+        field.focus();
+        field.select();
+        status.setText("Use your device’s Copy or Paste command.");
       });
     const validate = new ButtonComponent(actions)
       .setButtonText("Validate")
@@ -98,9 +70,9 @@ export class WifiTextModal extends Modal {
       .setCta()
       .onClick(async () => {
         try {
-          const rows = codec.parse(field.value, original);
+          const rows = codec.parse(field.value);
           field.readOnly = true;
-          for (const button of [copy, paste, validate, cancel, save])
+          for (const button of [selectAll, validate, cancel, save])
             button.setDisabled(true);
           await this.settings.replaceMappings(
             original,
@@ -110,7 +82,7 @@ export class WifiTextModal extends Modal {
           );
         } catch (error) {
           field.readOnly = false;
-          for (const button of [copy, paste, validate, cancel, save])
+          for (const button of [selectAll, validate, cancel, save])
             button.setDisabled(false);
           status.setText(
             error instanceof Error

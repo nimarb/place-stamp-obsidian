@@ -142,7 +142,6 @@ export async function setup(
       getAbstractFileByPath: () => file,
       getFolderByPath: (path: string) =>
         path === "templates" ? { children: [templateFile] } : null,
-      getMarkdownFiles: () => [file, templateFile],
       read: async (target: typeof file) =>
         target === file ? initial : templateText,
     },
@@ -247,7 +246,9 @@ export async function setup(
         moment: {
           utc: () => ({ local: () => ({ format: () => "2026-11-28" }) }),
         },
-        PluginSettingTab: class {},
+        PluginSettingTab: class {
+          refreshDomState() {}
+        },
         requestUrl: () => {
           requests++;
           return pending;

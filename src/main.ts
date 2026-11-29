@@ -134,23 +134,6 @@ export default class PlaceStampPlugin extends Plugin {
     });
   }
 
-  async chooseMappingNote() {
-    await this.run(async () => {
-      const files = this.app.vault.getMarkdownFiles();
-      const picker = new Picker<TFile>(
-        this.app,
-        "Choose a Wi-Fi mapping note",
-        (query) =>
-          files
-            .filter((f) => f.path.toLowerCase().includes(query.toLowerCase()))
-            .sort((a, b) => a.path.localeCompare(b.path)),
-        (f) => [f.basename, f.path],
-      );
-      this.dialog = picker;
-      const file = await picker.pick();
-      if (file && this.active) await this.settings.linkNote(file.path);
-    });
-  }
   async validateMappings() {
     try {
       const open = this.app.workspace.activeEditor;
@@ -519,7 +502,6 @@ export default class PlaceStampPlugin extends Plugin {
                 .join(" · "),
             ],
     );
-    picker.emptyStateText = "Type a city name to search offline.";
     this.dialog = picker;
     const picked = picker.pick();
     if (note) {
