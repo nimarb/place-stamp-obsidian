@@ -1,6 +1,6 @@
 {
   "name": "place-stamp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "license": "MIT",
   "packageManager": "bun@1.4.5",
@@ -14,7 +14,7 @@
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
-    "obsidian": "1.11.4"
+    "obsidian": "1.14.4"
   },
   "dependencies": {
     "@lezer/markdown": "1.8.2",

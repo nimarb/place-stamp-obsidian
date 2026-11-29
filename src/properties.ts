@@ -46,7 +46,7 @@ export function appendProperties(
   const indent = /^ */.exec(source.slice(lineStart, firstKey))![0];
   // doc.range[1] ends the YAML value, before trailing comments and an explicit "..." marker.
   const offset = target.doc.directives?.docEnd
-    ? target.doc.range![1]
+    ? target.doc.range[1]
     : source.length;
   const text = entries.replace(/^(?=[^\r\n])/gm, indent);
   parseProperties(source.slice(0, offset) + text + source.slice(offset));

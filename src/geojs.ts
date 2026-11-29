@@ -59,7 +59,7 @@ type Request = (options: {
 export function geoJSProvider(request: Request): LocationProvider {
   return {
     async locate() {
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      let timer: number | undefined;
       try {
         const response = await Promise.race([
           request({ url: endpoint, throw: false }).catch(() => {
@@ -68,7 +68,7 @@ export function geoJSProvider(request: Request): LocationProvider {
             );
           }),
           new Promise<never>((_, reject) => {
-            timer = setTimeout(
+            timer = window.setTimeout(
               () => reject(new Error("GeoJS timed out. Try again.")),
               4000,
             );
@@ -82,7 +82,7 @@ export function geoJSProvider(request: Request): LocationProvider {
           );
         return parseGeoJS(response.json);
       } finally {
-        clearTimeout(timer);
+        window.clearTimeout(timer);
       }
     },
   };

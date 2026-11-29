@@ -10,6 +10,7 @@ import {
   requestUrl,
   Setting,
   TFile,
+  Vault,
 } from "obsidian";
 import { geoJSProvider } from "./geojs";
 import { createCitySearch, type PlaceNames } from "./geonames";
@@ -25,7 +26,7 @@ import { Picker } from "./picker";
 import { readFillNote, replacements, placeEdits, type Edit } from "./tokens";
 import { VaultSettings } from "./settings";
 import { PlaceStampSettings, disclosure } from "./settings-tab";
-import { permissionKey, folderKey, overrideKey } from "./device-settings";
+import { permissionKey, templateFolder, overrideKey } from "./device-settings";
 import { resolvePlace } from "./resolver";
 import { hookDailyNotes } from "./daily-notes";
 
@@ -96,7 +97,7 @@ export default class PlaceStampPlugin extends Plugin {
 
   private settingsTab?: PlaceStampSettings;
   private stopDailyHook?: () => void;
-  private mappingRefresh?: ReturnType<typeof setTimeout>;
+  private mappingRefresh?: number;
 
   refreshDailyHook() {
     if (!this.active) return;
@@ -121,7 +122,7 @@ export default class PlaceStampPlugin extends Plugin {
   async onExternalSettingsChange() {
     await this.settings.reload();
     this.refreshDailyHook();
-    this.settingsTab?.refresh?.();
+    this.settingsTab?.refresh();
   }
 
   async chooseMappingCity(ssid: string) {
@@ -164,7 +165,7 @@ export default class PlaceStampPlugin extends Plugin {
     } catch (error) {
       new Notice((error as Error).message, 9000);
     } finally {
-      this.settingsTab?.refresh?.();
+      this.settingsTab?.refresh();
     }
   }
 
@@ -179,8 +180,8 @@ export default class PlaceStampPlugin extends Plugin {
     const refreshNote = (file: { path: string }) => {
       const path = this.settings.wifiNote;
       if (path !== file.path && !path?.startsWith(file.path + "/")) return;
-      clearTimeout(this.mappingRefresh);
-      this.mappingRefresh = setTimeout(() => {
+      window.clearTimeout(this.mappingRefresh);
+      this.mappingRefresh = window.setTimeout(() => {
         this.mappingRefresh = undefined;
         void this.onExternalSettingsChange().catch(
           (error) => new Notice(String(error)),
@@ -196,7 +197,7 @@ export default class PlaceStampPlugin extends Plugin {
         if (path === oldPath || path?.startsWith(oldPath + "/"))
           void this.settings
             .renameNote(oldPath, file.path)
-            .then(() => this.settingsTab?.refresh?.())
+            .then(() => this.settingsTab?.refresh())
             .catch((error) => new Notice(String(error)));
         else refreshNote(file);
       }),
@@ -252,7 +253,7 @@ export default class PlaceStampPlugin extends Plugin {
   }
 
   onunload() {
-    clearTimeout(this.mappingRefresh);
+    window.clearTimeout(this.mappingRefresh);
     this.active = false;
     this.stopDailyHook?.();
     this.stopDailyHook = undefined;
@@ -261,8 +262,7 @@ export default class PlaceStampPlugin extends Plugin {
   }
 
   private isTemplate(file: TFile) {
-    const folder: string = this.app.loadLocalStorage(folderKey) ?? "templates";
-    return file.path.startsWith(folder + "/");
+    return file.path.startsWith(templateFolder(this.app) + "/");
   }
 
   private editorIsCurrent(editor: Editor, file: TFile) {
@@ -563,10 +563,18 @@ export default class PlaceStampPlugin extends Plugin {
   }
 
   private async insertAndFill(editor: Editor, file: TFile) {
-    const files = this.app.vault
-      .getMarkdownFiles()
-      .filter((f) => this.isTemplate(f))
-      .sort((a, b) => a.path.localeCompare(b.path));
+    const folder = this.app.vault.getFolderByPath(templateFolder(this.app));
+    const files: TFile[] = [];
+    if (folder)
+      Vault.recurseChildren(folder, (child) => {
+        if (
+          child instanceof TFile &&
+          child.extension === "md" &&
+          this.isTemplate(child)
+        )
+          files.push(child);
+      });
+    files.sort((a, b) => a.path.localeCompare(b.path));
     if (!files.length)
       throw new Error(
         "No Markdown templates in the configured Place Stamp template folder.",

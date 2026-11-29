@@ -89,7 +89,7 @@ type Span = { from: number; to: number; wiki?: boolean };
 
 // HTML5 accepts tag/attribute syntax that CommonMark treats as ordinary text.
 // A tag can span Markdown nodes or contain '>' inside a quoted attribute.
-function* rawTags(body: string, code: Span[]): Generator<Span> {
+function* rawTags(body: string, code: Span[]): Generator<Span, undefined> {
   const open = /<(?=[a-z!?]|\/[a-z{]|\{\{place-stamp:)/gi;
   // Quotes delimit an attribute value only after '='. A stray quote in an
   // unquoted value stays in that value, as it does in an HTML renderer.
@@ -221,7 +221,7 @@ function scanBody(body: string, offset: number, tokens: Token[]) {
     if (span.wiki) add(raw, span.from);
     else
       for (const match of raw.matchAll(pattern))
-        add(match[0], span.from + match.index!);
+        add(match[0], span.from + match.index);
   }
 }
 
@@ -257,14 +257,12 @@ function tokenReplacement(token: Token, names: PlaceNames, format: string) {
   if (yaml) text = JSON.stringify(text);
   else if (!link) {
     // An underscore between letters is literal in Markdown (e.g. my_locations).
-    text = text.replace(
-      /[\\`*_{}\[\]<>|~]|&(?=#?\w+;)/gu,
-      (c, index: number) =>
-        c === "_" &&
-        /[\p{L}\p{N}]/u.test(text.charAt(index - 1)) &&
-        /[\p{L}\p{N}]/u.test(text.charAt(index + 1))
-          ? c
-          : "\\" + c,
+    text = text.replace(/[\\`*_{}[\]<>|~]|&(?=#?\w+;)/gu, (c, index: number) =>
+      c === "_" &&
+      /[\p{L}\p{N}]/u.test(text.charAt(index - 1)) &&
+      /[\p{L}\p{N}]/u.test(text.charAt(index + 1))
+        ? c
+        : "\\" + c,
     );
   }
   return { from, to, text };

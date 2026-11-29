@@ -38,6 +38,7 @@ if (process.argv.includes("--zip")) {
   const archive = zipSync(
     {
       [`${manifest.id}/main.js`]: new Uint8Array(await main.arrayBuffer()),
+      [`${manifest.id}/styles.css`]: await Bun.file("styles.css").bytes(),
       [`${manifest.id}/manifest.json`]: await Bun.file("manifest.json").bytes(),
     },
     { mtime: new Date(2000, 0, 1) },
