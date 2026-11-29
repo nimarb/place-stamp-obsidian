@@ -1,0 +1,104 @@
+name: Place Stamp
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.assets.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run typecheck
+      - run: bun test
+      - run: bun run build
+      - name: Check release inputs
+        run: |
+          version=$(jq -er '.version | select(test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"))' manifest.json)
+          test "$version" = "$(jq -er .version package.json)"
+          test -s main.js
+          printf 'Place Stamp %s from `%s`\n\n' "$version" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum main.js manifest.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Save release files
+        id: assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: place-stamp-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            main.js
+            manifest.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish approved release
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: place-stamp-release
+      cancel-in-progress: false
+    environment:
+      name: release
+      url: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+    permissions:
+      contents: write
+    steps:
+      - name: Download this build's release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: assets
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Verify the approved source and manifest
+        id: source
+        run: |
+          git init --bare --quiet "$RUNNER_TEMP/source.git"
+          git --git-dir="$RUNNER_TEMP/source.git" fetch --quiet --no-tags --depth=1 \
+            "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main
+          test "$(git --git-dir="$RUNNER_TEMP/source.git" rev-parse FETCH_HEAD)" = "$GITHUB_SHA" || {
+            echo 'main has changed. Start a new release for the current commit.' >&2
+            exit 1
+          }
+          git --git-dir="$RUNNER_TEMP/source.git" show "${GITHUB_SHA}:manifest.json" | cmp - assets/manifest.json
+          version=$(jq -er '.version | select(test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"))' assets/manifest.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Create the protected version tag
+        env:
+          RELEASE_TAG_KEY: ${{ secrets.RELEASE_TAG_KEY }}
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          umask 077
+          key_dir=$(mktemp -d)
+          trap 'rm -rf "$key_dir"' EXIT
+          printf '%s\n' "$RELEASE_TAG_KEY" > "$key_dir/key"
+          unset RELEASE_TAG_KEY
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$key_dir/known_hosts"
+          export GIT_SSH_COMMAND="ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$key_dir/known_hosts -i $key_dir/key"
+          git --git-dir="$RUNNER_TEMP/source.git" push "git@github.com:$GITHUB_REPOSITORY.git" "$GITHUB_SHA:refs/tags/$VERSION"
+      - name: Publish the verified files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          gh release create "$VERSION" assets/main.js assets/manifest.json \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Place Stamp $VERSION" --generate-notes
