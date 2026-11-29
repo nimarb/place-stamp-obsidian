@@ -3,7 +3,7 @@ import type PlaceStampPlugin from "./main";
 import { createCityIdLookup } from "./geonames";
 import { resolveRef } from "./chosen-place";
 import { formatPlaceName, linkFormatError } from "./tokens";
-import { validSsid } from "./wifi";
+import { maxWifiMappings, validSsid } from "./wifi";
 import { WifiTextModal } from "./wifi-text-modal";
 import { permissionKey, folderKey } from "./device-settings";
 
@@ -225,9 +225,27 @@ export class PlaceStampSettings extends PluginSettingTab {
               this.wifiEditor.open();
             }),
         );
-      if (mappingError)
-        controls.setDesc(mappingError + " Fix the note and validate again.");
+      controls.setDesc(
+        mappingError
+          ? mappingError +
+              (wifiNote
+                ? " Edit the linked note and validate again."
+                : " Remove unwanted networks below or edit wifiMappings in the plugin’s data.json.")
+          : `${this.placeStamp.settings.wifiMappings.length} of ${maxWifiMappings} mappings.`,
+      );
       list.empty();
+      for (const ssid of this.placeStamp.settings.overflowSsids) {
+        new Setting(list).setName(ssid).addButton((b) =>
+          b.setButtonText("Remove").onClick(async () => {
+            try {
+              await this.placeStamp.settings.setMapping(ssid, undefined, null);
+            } catch (error) {
+              reportSaveFailure(error);
+            }
+            renderMappings();
+          }),
+        );
+      }
       const lookup = createCityIdLookup();
       for (const mapping of this.placeStamp.settings.wifiMappings) {
         const city = resolveRef(mapping, lookup);

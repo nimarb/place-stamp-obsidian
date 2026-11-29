@@ -4,6 +4,7 @@ import { isScalar } from "yaml";
 import {
   appendProperties,
   frontmatter,
+  frontmatterRegion,
   noteCoordinates,
   type Properties,
 } from "./properties";
@@ -19,14 +20,16 @@ interface Token {
   yaml: boolean;
 }
 export const defaultLinkFormat = "{{name}}";
-const unsafeLink = /[\[\]|#^\\\r\n]/;
+function validPath(path: string) {
+  return path.split("/").every(validPlaceNoteName);
+}
 const exact = /^\{\{place-stamp:(city|country)(-full)?\}\}$/;
 
 export function linkFormatError(format: string): string | undefined {
   if (!format.includes(defaultLinkFormat))
     return "Include {{name}} in the format.";
-  if (unsafeLink.test(format))
-    return "Use a link target without brackets, aliases, headings, backslashes or line breaks.";
+  if (!validPath(formatPlaceName(format, "Place")))
+    return "Use a vault-relative note path, like locations/{{name}}. Each folder and note name must be a valid filename.";
 }
 
 export function formatPlaceName(format: string, name: string): string {
@@ -82,57 +85,144 @@ function scanProperties(
   }
 }
 
-function scanBody(body: string, offset: number, tokens: Token[]) {
-  let cursor = 0,
-    comment = false;
-  const scan = (end: number) => {
-    const visible = body.slice(cursor, end);
-    const pattern =
-      /%%|(?:[a-z][a-z\d+.\-]*:\/\/|www\.)[^\s<>]+|!?\[\[[^\]\n]*\]\]|\{\{place-stamp:(?:city|country)(?:-full)?\}\}/gi;
-    const delimiter = /%%/g;
-    let next = 0;
-    while (next < visible.length) {
-      // In a comment, only its closing delimiter matters, even immediately after a URL.
-      const matcher = comment ? delimiter : pattern;
-      matcher.lastIndex = next;
-      const match = matcher.exec(visible);
-      if (!match) break;
-      next = matcher.lastIndex;
-      const start = cursor + match.index!;
-      let back = start;
-      while (back > 0 && body[back - 1] === "\\") back--;
-      if ((start - back) % 2) continue;
-      if (match[0] === "%%") {
-        comment = !comment;
-        continue;
-      }
-      if (comment) continue;
-      const token = parseToken(
-        match[0],
-        offset + start,
-        offset + start + match[0].length,
-        false,
-      );
-      if (token) tokens.push(token);
+type Span = { from: number; to: number; wiki?: boolean };
+
+// HTML5 accepts tag/attribute syntax that CommonMark treats as ordinary text.
+// A tag can span Markdown nodes or contain '>' inside a quoted attribute.
+function* rawTags(body: string, code: Span[]): Generator<Span> {
+  const open = /<(?=[a-z!?]|\/[a-z{]|\{\{place-stamp:)/gi;
+  // Quotes delimit an attribute value only after '='. A stray quote in an
+  // unquoted value stays in that value, as it does in an HTML renderer.
+  const tagName = /[^\t\n\f\r />]*/y;
+  const attribute =
+    /[\t\n\f\r /]+|[^\t\n\f\r />][^\t\n\f\r />=]*(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\t\n\f\r >]+))?/y;
+  let i = 0,
+    match: RegExpExecArray | null;
+  while ((match = open.exec(body))) {
+    const from = match.index;
+    while (i < code.length && code[i]!.to <= from) i++;
+    if (code[i] && code[i]!.from <= from) {
+      open.lastIndex = code[i]!.to;
+      continue;
     }
-  };
+    tagName.lastIndex = from + (body[from + 1] === "/" ? 2 : 1);
+    tagName.exec(body);
+    let end = tagName.lastIndex;
+    attribute.lastIndex = end;
+    while (attribute.exec(body)) end = attribute.lastIndex;
+    open.lastIndex = Math.min(end + 1, body.length);
+    yield { from, to: open.lastIndex };
+  }
+}
+
+function* markdownGaps(body: string): Generator<Span> {
+  const markdown: Span[] = [],
+    code: Span[] = [];
   parser.parse(body).iterate({
     enter(node) {
       if (!protectedNodes.has(node.name)) return;
-      // CommonMark parses the inner brackets of an Obsidian wikilink as a link.
-      if (
+      // CommonMark sees the inner brackets of a wikilink as a Markdown link.
+      if (!(
         node.name === "Link" &&
         body[node.from - 1] === "[" &&
-        body[node.to] === "]" &&
-        exact.test(body.slice(node.from + 1, node.to - 1))
-      )
-        return false;
-      scan(node.from);
-      cursor = node.to;
+        body[node.to] === "]"
+      )) {
+        const span = { from: node.from, to: node.to };
+        markdown.push(span);
+        if (["FencedCode", "CodeBlock", "InlineCode"].includes(node.name))
+          code.push(span);
+      }
       return false;
     },
   });
-  scan(body.length);
+
+  // Both inputs are ordered. Merge them so a tag can cross a Markdown node
+  // or contain strings that look like wikilinks, comments or URLs.
+  const tags = rawTags(body, code);
+  let tag = tags.next().value,
+    i = 0,
+    pos = 0;
+  while (pos < body.length) {
+    const node = markdown[i];
+    const block = tag && (!node || tag.from <= node.from) ? tag : node;
+    const end = block?.from ?? body.length;
+    if (pos < end) yield { from: pos, to: end };
+    if (!block) break;
+    pos = Math.max(pos, block.to);
+    if (block === tag) tag = tags.next().value;
+    else i++;
+  }
+}
+
+function* visibleBody(body: string): Generator<Span> {
+  // Search for delimiters, never a variable-length URL scheme at every letter.
+  const marker = /%%|\/\/|www\.|!?\[\[/gi;
+  const urlEnd = /[\s<>]/g,
+    wikiEnd = /\]\]|\n/g;
+  let skipTo = 0,
+    comment = false;
+  for (const gap of markdownGaps(body)) {
+    const start = Math.max(skipTo, gap.from);
+    if (start >= gap.to) continue;
+    const text = body.slice(start, gap.to);
+    let plain = start,
+      match: RegExpExecArray | null;
+    marker.lastIndex = 0;
+    while ((match = marker.exec(text))) {
+      const from = start + match.index,
+        kind = match[0];
+      if (kind === "%%") {
+        if (escaped(body, from)) continue;
+      } else if (comment) continue;
+      if (!comment && plain < from) yield { from: plain, to: from };
+      skipTo = from + kind.length;
+      if (kind === "%%") comment = !comment;
+      else if (kind.endsWith("[[")) {
+        wikiEnd.lastIndex = skipTo;
+        const end = wikiEnd.exec(body);
+        skipTo = end?.index ?? body.length;
+        if (end?.[0] === "]]") {
+          skipTo += 2;
+          if (kind === "[[" && skipTo <= gap.to)
+            yield { from, to: skipTo, wiki: true };
+        }
+      } else {
+        // A URL may cross a Markdown node, for example a bracketed IPv6 host.
+        urlEnd.lastIndex = skipTo;
+        skipTo = urlEnd.exec(body)?.index ?? body.length;
+      }
+      plain = skipTo;
+      marker.lastIndex = skipTo - start;
+    }
+    if (!comment && plain < gap.to) yield { from: plain, to: gap.to };
+  }
+}
+
+function escaped(text: string, pos: number) {
+  let i = pos;
+  while (i > 0 && text[i - 1] === "\\") i--;
+  return (pos - i) % 2 !== 0;
+}
+
+function scanBody(body: string, offset: number, tokens: Token[]) {
+  const pattern = /\{\{place-stamp:(?:city|country)(?:-full)?\}\}/g;
+  for (const span of visibleBody(body)) {
+    const raw = body.slice(span.from, span.to);
+    const add = (value: string, start: number) => {
+      if (escaped(body, start)) return;
+      const token = parseToken(
+        value,
+        offset + start,
+        offset + start + value.length,
+        false,
+      );
+      if (token) tokens.push(token);
+    };
+    if (span.wiki) add(raw, span.from);
+    else
+      for (const match of raw.matchAll(pattern))
+        add(match[0], span.from + match.index!);
+  }
 }
 
 export function readFillNote(text: string) {
@@ -155,23 +245,82 @@ function scanTokens(text: string, properties: Properties): Token[] {
   return tokens;
 }
 
+function tokenReplacement(token: Token, names: PlaceNames, format: string) {
+  const { from, to, field, link, full, yaml } = token;
+  const name = names[field];
+  if (!name) return;
+  let text = link || full ? formatPlaceName(format, name) : name;
+  if (link) {
+    if (!validPlaceNoteName(name) || !validPath(text)) return;
+    text = `[[${text}]]`;
+  }
+  if (yaml) text = JSON.stringify(text);
+  else if (!link) {
+    // An underscore between letters is literal in Markdown (e.g. my_locations).
+    text = text.replace(
+      /[\\`*_{}\[\]<>|~]|&(?=#?\w+;)/gu,
+      (c, index: number) =>
+        c === "_" &&
+        /[\p{L}\p{N}]/u.test(text.charAt(index - 1)) &&
+        /[\p{L}\p{N}]/u.test(text.charAt(index + 1))
+          ? c
+          : "\\" + c,
+    );
+  }
+  return { from, to, text };
+}
+
 export function replacements(
+  source: string,
   tokens: Token[],
   names: PlaceNames,
   format = defaultLinkFormat,
-) {
-  return tokens.flatMap(({ from, to, field, link, full, yaml }) => {
-    const name = names[field];
-    if (!name) return [];
-    let text = link || full ? formatPlaceName(format, name) : name;
-    if (link) {
-      if (!validPlaceNoteName(name) || unsafeLink.test(text)) return [];
-      text = `[[${text}]]`;
+): Edit[] {
+  if (linkFormatError(format)) throw new Error("Invalid place note path.");
+  const properties: Edit[] = [],
+    body: Edit[] = [],
+    spans: Span[] = [];
+  let pos = 0,
+    length = 0;
+  const parts: string[] = [];
+  for (const token of tokens) {
+    const edit = tokenReplacement(token, names, format);
+    if (!edit) continue;
+    if (token.yaml) {
+      properties.push(edit);
+      continue;
     }
-    if (yaml) text = JSON.stringify(text);
-    else if (!link && !full) text = text.replace(/[\\`*_{}\[\]<>|~]/g, "\\$&");
-    return [{ from, to, text }];
-  });
+    if (!body.length) pos = frontmatterRegion(source)?.body ?? 0;
+    parts.push(source.slice(pos, edit.from), edit.text);
+    length += edit.from - pos;
+    spans.push({
+      from: length,
+      to: length + edit.text.length,
+      wiki: token.link,
+    });
+    length += edit.text.length;
+    pos = edit.to;
+    body.push(edit);
+  }
+  if (!body.length) return properties;
+  parts.push(source.slice(pos));
+  // Validate the final Markdown too. Multiple substitutions together can create
+  // a resource that was absent in the source. Keep body edits atomic in that case.
+  let i = 0;
+  for (const safe of visibleBody(parts.join(""))) {
+    while (i < spans.length && spans[i]!.from < safe.to) {
+      const edit = spans[i]!;
+      if (
+        edit.from < safe.from ||
+        edit.to > safe.to ||
+        !!edit.wiki !== !!safe.wiki ||
+        (edit.wiki && (edit.from !== safe.from || edit.to !== safe.to))
+      )
+        return properties;
+      i++;
+    }
+  }
+  return i === spans.length ? properties.concat(body) : properties;
 }
 
 export type Edit = { from: number; to: number; text: string };
@@ -184,7 +333,7 @@ export function placeEdits(
   fm = frontmatter(text),
 ): Edit[] {
   const tokens = scanTokens(text, fm);
-  const edits = replacements(tokens, names, format);
+  const edits = replacements(text, tokens, names, format);
   const missing: string[] = [];
   const newline = text.includes("\r\n") ? "\r\n" : "\n";
   const currentCity = fm?.map?.get("city", true);
@@ -205,7 +354,7 @@ export function placeEdits(
     const value = fm?.map?.get(field, true);
     if (!fm?.map?.has(field)) {
       const target = formatPlaceName(format, name);
-      if (!validPlaceNoteName(name) || unsafeLink.test(target))
+      if (!validPlaceNoteName(name) || !validPath(target))
         throw new Error("This name cannot be used as a wikilink.");
       missing.push(field + ": " + JSON.stringify("[[" + target + "]]"));
       continue;
@@ -230,11 +379,11 @@ export function placeEdits(
       format !== defaultLinkFormat &&
       old.startsWith(prefix!) &&
       old.endsWith(suffix);
-    const replacement = replacements(
-      [{ from, to, link, full, field, yaml: true }],
+    const replacement = tokenReplacement(
+      { from, to, link, full, field, yaml: true },
       names,
       format,
-    )[0];
+    );
     if (!replacement)
       throw new Error("This name cannot be used as a wikilink.");
     if (from === to && text[from - 1] === ":")

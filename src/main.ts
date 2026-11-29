@@ -96,6 +96,7 @@ export default class PlaceStampPlugin extends Plugin {
 
   private settingsTab?: PlaceStampSettings;
   private stopDailyHook?: () => void;
+  private mappingRefresh?: ReturnType<typeof setTimeout>;
 
   refreshDailyHook() {
     if (!this.active) return;
@@ -177,10 +178,14 @@ export default class PlaceStampPlugin extends Plugin {
     const vault = this.app.vault;
     const refreshNote = (file: { path: string }) => {
       const path = this.settings.wifiNote;
-      if (path === file.path || path?.startsWith(file.path + "/"))
+      if (path !== file.path && !path?.startsWith(file.path + "/")) return;
+      clearTimeout(this.mappingRefresh);
+      this.mappingRefresh = setTimeout(() => {
+        this.mappingRefresh = undefined;
         void this.onExternalSettingsChange().catch(
           (error) => new Notice(String(error)),
         );
+      }, 150);
     };
     this.registerEvent(vault.on("modify", refreshNote));
     this.registerEvent(vault.on("create", refreshNote));
@@ -247,6 +252,7 @@ export default class PlaceStampPlugin extends Plugin {
   }
 
   onunload() {
+    clearTimeout(this.mappingRefresh);
     this.active = false;
     this.stopDailyHook?.();
     this.stopDailyHook = undefined;
@@ -426,6 +432,7 @@ export default class PlaceStampPlugin extends Plugin {
       accept: (result, { tokens }) => {
         if (result.source === "No override") return;
         const edits = replacements(
+          editor.getValue(),
           tokens,
           result.place,
           this.settings.linkFormat,

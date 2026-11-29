@@ -2,6 +2,14 @@
 import type { Platform } from "obsidian";
 import { readPlaceRef, resolveRef, type PlaceRef } from "./chosen-place";
 
+export const maxWifiMappings = 100;
+export function checkMappingCount(count: number) {
+  if (count > maxWifiMappings)
+    throw new Error(
+      `Wi-Fi mappings are limited to ${maxWifiMappings} entries. This list has ${count}.`,
+    );
+}
+
 export type WifiMapping = PlaceRef & { ssid: string };
 
 // Obsidian supplies CommonJS on desktop. Resolve native modules only inside that branch.
@@ -14,6 +22,7 @@ export function validSsid(value: unknown): value is string {
   return (
     typeof value === "string" &&
     value.length > 0 &&
+    value.length <= 32 &&
     !/[\u0000-\u001f\u007f\ufffd]/u.test(value) &&
     new TextEncoder().encode(value).length <= 32 &&
     !["<redacted>", "<unknown ssid>"].includes(value.toLowerCase())
@@ -22,6 +31,7 @@ export function validSsid(value: unknown): value is string {
 
 export function readMappings(value: unknown): WifiMapping[] {
   if (!Array.isArray(value)) return [];
+  checkMappingCount(value.length);
   const result = new Map<string, WifiMapping>();
   for (const row of value) {
     const ref = readPlaceRef(row);

@@ -21,7 +21,13 @@ function fixture(note: string, initial: Record<string, unknown> = {}) {
   const io: { beforeRead?: () => void; beforeWrite?: () => void } = {};
   const notes = new MappingNotes({
     getFileByPath: (key) =>
-      files.has(key) ? ({ path: key, extension: "md" } as TFile) : null,
+      files.has(key)
+        ? ({
+            path: key,
+            extension: "md",
+            stat: { size: new TextEncoder().encode(files.get(key)!).length },
+          } as TFile)
+        : null,
     read: async (file) => {
       io.beforeRead?.();
       return files.get(file.path)!;
@@ -258,4 +264,50 @@ test("rollback preserves edits that sync to the candidate note during a failed l
   );
   expect(f.files.get(path)).toBe("New text from Sync");
   expect(f.disk).toEqual({ wifiMappings: [cabin] });
+});
+
+test("the linked list and a merge both enforce 100 without changing either source", async () => {
+  const yaml = Array.from(
+    { length: 100 },
+    (_, i) => "N" + i + ": Munich, DE",
+  ).join("\n");
+  const original = fence + yaml + "\n```";
+  const f = fixture(original, { wifiMappings: [home] });
+  await expect(f.settings.linkNote(path)).rejects.toThrow("101");
+  expect(f.files.get(path)).toBe(original);
+  expect(f.disk).toEqual({ wifiMappings: [home] });
+  const linked = fixture(original, { wifiNote: path });
+  await expect(linked.settings.validateMappings()).resolves.toBe(100);
+  await expect(
+    linked.settings.setMapping("Extra", customCity("Place", "DE")),
+  ).rejects.toThrow("101");
+  expect(linked.files.get(path)).toBe(original);
+  const overflow = fence + yaml + "\nExtra: Munich, DE\n```";
+  linked.files.set(path, overflow);
+  await linked.settings.reload();
+  expect(linked.settings.mappingError).toContain("101");
+  expect(linked.settings.wifiMappings).toEqual([]);
+  expect(linked.files.get(path)).toBe(overflow);
+  linked.files.set(path, original);
+  await expect(linked.settings.validateMappings()).resolves.toBe(100);
+});
+
+test("oversized mapping notes are rejected before vault reads and unsaved buffers before parsing", async () => {
+  const f = fixture("#".repeat(300_000), { wifiNote: path });
+  let reads = 0;
+  f.io.beforeRead = () => {
+    reads++;
+  };
+  await f.settings.reload();
+  expect(f.settings.mappingError).toContain("256 KiB");
+  expect(reads).toBe(0);
+  const notes = new MappingNotes({
+    getFileByPath: () => null,
+    read: async () => "",
+    process: async () => "",
+  });
+  expect(() => notes.parseText("é".repeat(150_000))).toThrow("256 KiB");
+  expect(() => notes.parseText(fence + "#".repeat(70_000) + "\n```")).toThrow(
+    "64 KiB",
+  );
 });

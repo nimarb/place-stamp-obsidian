@@ -2,7 +2,13 @@ import { createCityIdLookup } from "./geonames";
 import { placeRef, resolveRef, type ChosenPlace } from "./chosen-place";
 import type { MappingNotes } from "./mapping-note";
 import { defaultLinkFormat, linkFormatError } from "./tokens";
-import { readMappings, validSsid, type WifiMapping } from "./wifi";
+import {
+  checkMappingCount,
+  maxWifiMappings,
+  readMappings,
+  validSsid,
+  type WifiMapping,
+} from "./wifi";
 
 type Data = Record<string, unknown>;
 const notePath = (data: Data) =>
@@ -20,7 +26,10 @@ export class VaultSettings {
   wifiNote?: string;
   mappingError?: string;
   wifiText?: string;
+  // A synced oversized settings list stays on disk until the user removes entries.
+  overflowSsids: string[] = [];
   private queue = Promise.resolve();
+  private queuedReload?: Promise<void>;
 
   constructor(
     private load: () => Promise<Data | null>,
@@ -57,6 +66,20 @@ export class VaultSettings {
       return Promise.reject(
         new Error("Enter a Wi-Fi name of 1–32 UTF-8 bytes."),
       );
+    if (!city && !source && this.mappingError && this.overflowSsids.length) {
+      return this.sync((data) => {
+        if (notePath(data)) throw new Error(changedSource);
+        const raw = data.wifiMappings;
+        if (!Array.isArray(raw) || raw.length <= maxWifiMappings)
+          throw new Error(
+            "The mapping list changed. Review the current list and retry.",
+          );
+        const index = raw.findIndex((row) => row?.ssid === ssid);
+        if (index < 0) throw new Error("The mapping was already removed.");
+        data.wifiMappings = [...raw.slice(0, index), ...raw.slice(index + 1)];
+        return true;
+      });
+    }
     return this.editMappings(source ?? undefined, (rows) => {
       const next = rows.filter((row) => row.ssid !== ssid);
       if (city) next.push({ ssid, ...placeRef(city) });
@@ -92,7 +115,9 @@ export class VaultSettings {
         await this.notes!.update(source, change, false, draft);
         return false;
       }
-      data.wifiMappings = change(this.checkedRows(data));
+      const next = change(this.checkedRows(data));
+      checkMappingCount(next.length);
+      data.wifiMappings = next;
       return true;
     });
   }
@@ -196,11 +221,18 @@ export class VaultSettings {
     let rows: WifiMapping[] = [];
     let error: string | undefined;
     let raw: string | undefined;
+    this.overflowSsids = [];
     try {
       if (path) ({ rows, raw } = await this.notes!.snapshot(path));
       else rows = readMappings(data.wifiMappings);
     } catch (cause) {
-      error = path + " — " + (cause as Error).message;
+      error = (path ? path + " — " : "") + (cause as Error).message;
+      const stored = data.wifiMappings;
+      if (!path && Array.isArray(stored) && stored.length > maxWifiMappings)
+        this.overflowSsids = stored
+          .slice(0, maxWifiMappings)
+          .map((row) => row?.ssid)
+          .filter(validSsid);
     }
     this.wifiNote = path;
     this.wifiMappings = rows;
@@ -212,7 +244,11 @@ export class VaultSettings {
     keys = mappingFields,
     onFailure?: (latest: Data) => Promise<void>,
   ) {
-    const task = this.queue.then(async () => {
+    if (!change && this.queuedReload) return this.queuedReload;
+    // A write separates reads. Events arriving during a read share one trailing reload.
+    this.queuedReload = undefined;
+    const task: Promise<void> = this.queue.then(async () => {
+      if (this.queuedReload === task) this.queuedReload = undefined;
       let current = { ...(await this.load()) };
       if (change) {
         const draft = { ...current };
@@ -248,6 +284,7 @@ export class VaultSettings {
       }
       await this.publish(current);
     });
+    if (!change) this.queuedReload = task;
     this.queue = task.catch(() => {});
     return task;
   }

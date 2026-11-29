@@ -2,11 +2,19 @@ import { parser } from "@lezer/markdown";
 import type { Vault } from "obsidian";
 import { frontmatterRegion } from "./properties";
 import { createMappingTextEditor } from "./wifi-text";
-import type { WifiMapping } from "./wifi";
+import { checkMappingCount, type WifiMapping } from "./wifi";
 
 const language = "place-stamp-wifi";
 
+const maxNoteBytes = 256 * 1024;
+function checkNoteSize(bytes: number) {
+  if (bytes > maxNoteBytes)
+    throw new Error("Keep the linked Wi-Fi mapping note within 256 KiB.");
+}
+
 function mappingBlock(text: string) {
+  checkNoteSize(text.length);
+  checkNoteSize(new TextEncoder().encode(text).length);
   let block: { from: number; to: number; line: number } | undefined;
   // Only top-level fenced blocks count, so examples inside lists or larger fences stay intact.
   const start = frontmatterRegion(text)?.body ?? 0;
@@ -43,6 +51,10 @@ function mappingBlock(text: string) {
 
 export class MappingNotes {
   private readonly codec = createMappingTextEditor();
+  private last?: {
+    text: string;
+    result: { raw: string; rows: WifiMapping[] } | Error;
+  };
   constructor(
     private vault: Pick<Vault, "getFileByPath" | "read" | "process">,
   ) {}
@@ -51,6 +63,7 @@ export class MappingNotes {
     const file = this.vault.getFileByPath(path);
     if (!file || file.extension !== "md")
       throw new Error("Mapping note unavailable: " + path);
+    checkNoteSize(file.stat.size);
     return file;
   }
 
@@ -73,7 +86,19 @@ export class MappingNotes {
   }
 
   parseText(text: string) {
-    return this.parse(text, mappingBlock(text));
+    // Sync can change content without changing its size or timestamp. Reuse
+    // only an identical buffer, including the validation result of a bad edit.
+    if (this.last?.text !== text) {
+      try {
+        this.last = { text, result: this.parse(text, mappingBlock(text)) };
+      } catch (error) {
+        if (text.length <= maxNoteBytes && error instanceof Error)
+          this.last = { text, result: error };
+        throw error;
+      }
+    }
+    if (this.last.result instanceof Error) throw this.last.result;
+    return this.last.result;
   }
 
   async update(
@@ -96,6 +121,7 @@ export class MappingNotes {
           "The mapping note changed. Copy your edits and reopen the text editor.",
         );
       const next = change(rows);
+      checkMappingCount(next.length);
       if (!draft && block && JSON.stringify(rows) === JSON.stringify(next))
         return text;
       const newline = text.includes("\r\n") ? "\r\n" : "\n";

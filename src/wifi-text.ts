@@ -13,7 +13,14 @@ import {
   type CityChoice,
 } from "./geonames";
 import { customCity, placeRef } from "./chosen-place";
-import { validSsid, type WifiMapping } from "./wifi";
+import { checkMappingCount, validSsid, type WifiMapping } from "./wifi";
+
+// Bound parser work even for a single large scalar or an input made entirely of comments.
+function checkTextSize(text: string) {
+  const limit = 64 * 1024;
+  if (text.length > limit || new TextEncoder().encode(text).length > limit)
+    throw new Error("Keep the Wi-Fi mapping text within 64 KiB.");
+}
 
 // Only index countries used in this editor. IDs distinguish cities with the same name.
 export function createMappingTextEditor() {
@@ -42,7 +49,12 @@ export function createMappingTextEditor() {
     previous = "",
     saved: WifiMapping[] = [],
   ) {
-    const doc: Document = parseDocument(previous, { schema: "failsafe" });
+    checkMappingCount(mappings.length);
+    checkTextSize(previous);
+    const doc: Document = parseDocument(previous, {
+      schema: "failsafe",
+      uniqueKeys: false,
+    });
     if (!isMap(doc.contents)) doc.contents = doc.createNode(new Map());
     const keys = new Set(mappings.map((row) => row.ssid));
     for (const row of saved) if (!keys.has(row.ssid)) doc.delete(row.ssid);
@@ -82,18 +94,22 @@ export function createMappingTextEditor() {
     original: WifiMapping[] = [],
     lineOffset = 0,
   ): WifiMapping[] {
+    checkTextSize(text);
     if (!text.trim()) return [];
     const lines = new LineCounter();
-    const doc = parseDocument(text, { schema: "failsafe", lineCounter: lines });
+    const doc = parseDocument(text, {
+      schema: "failsafe",
+      lineCounter: lines,
+      prettyErrors: false,
+      uniqueKeys: false,
+    });
     const issue = doc.errors[0] ?? doc.warnings[0];
     if (issue)
       throw new Error(
-        lineOffset
-          ? "Line " +
-              (lines.linePos(issue.pos[0]).line + lineOffset) +
-              ". " +
-              issue.message.split(" at line ")[0]
-          : issue.message,
+        "Line " +
+          (lines.linePos(issue.pos[0]).line + lineOffset) +
+          ". " +
+          issue.message,
       );
     if (!doc.contents) return [];
     if (!isMap(doc.contents))
@@ -102,6 +118,9 @@ export function createMappingTextEditor() {
           (lineOffset + 1) +
           ". Use one Wi-Fi name and city per line, like Home: Munich, DE.",
       );
+    checkMappingCount(doc.contents.items.length);
+    // YAML's default duplicate check scans every preceding key. Validate this flat schema in one pass.
+    const seen = new Set<string>();
     return doc.contents.items.map(({ key, value }) => {
       const offset = isNode(key) ? key.range?.[0] : 0;
       const line =
@@ -109,6 +128,8 @@ export function createMappingTextEditor() {
       if (!isScalar(key) || !validSsid(key.value))
         throw new Error(line + "Enter a Wi-Fi name of 1–32 UTF-8 bytes.");
       const ssid = key.value;
+      if (seen.has(ssid)) throw new Error(line + "Duplicate Wi-Fi name.");
+      seen.add(ssid);
       if (isMap(value)) {
         if (
           value.items.length !== 2 ||

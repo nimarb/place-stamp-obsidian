@@ -122,7 +122,11 @@ test("switching notes during lookup prevents a stale write", async () => {
   await Bun.sleep(0);
   host.app.workspace.activeEditor = {
     ...host.app.workspace.activeEditor,
-    file: { path: "another.md", basename: "another", extension: "md" },
+    file: {
+      ...host.app.workspace.activeEditor.file,
+      path: "another.md",
+      basename: "another",
+    },
   };
   host.finish();
   await Bun.sleep(0);
@@ -364,7 +368,11 @@ test("switching notes during an SSID read cannot write to either note or trigger
   await Bun.sleep(0);
   host.app.workspace.activeEditor = {
     ...host.app.workspace.activeEditor,
-    file: { basename: "other", path: "other.md", extension: "md" },
+    file: {
+      ...host.app.workspace.activeEditor.file,
+      basename: "other",
+      path: "other.md",
+    },
   };
   finish('"Test Wi-Fi"');
   await Bun.sleep(0);
@@ -477,4 +485,25 @@ test("broken mapping notes report an override error and allow Ethernet to use Ge
       expect(host.text).toBe(template);
     }
   }
+});
+
+test("daily autofill leaves resource placeholders alone and ignores an unsafe synced format", async () => {
+  const img =
+    '<img data-{{place-stamp:city}}="x" src="http&#58;//example.invalid/{{place-stamp:city}}">';
+  const local = new Map([
+    [
+      "place-stamp:place-override",
+      { customCity: "FixtureCity", countryCode: "DE" },
+    ],
+  ]);
+  const host = await setup(
+    "Visited {{place-stamp:city-full}}.\n\nPhoto: " + img,
+    "journals/today.md",
+    { linkFormat: '<img src="https://example.invalid/{{name}}">' },
+    false,
+    local,
+  );
+  await host.dailyNote();
+  expect(host.text).toBe("Visited FixtureCity.\n\nPhoto: " + img);
+  expect(host.requests).toBe(0);
 });

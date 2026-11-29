@@ -68,7 +68,12 @@ export async function setup(
         text = text.slice(0, e.from.ch) + e.text + text.slice(e.to!.ch);
     },
   };
-  const file = { path, basename: "test", extension: "md" };
+  const file = {
+    path,
+    basename: "test",
+    extension: "md",
+    stat: { size: new TextEncoder().encode(initial).length },
+  };
   const templateFile = {
     path: "templates/Place Stamp.md",
     basename: "Place Stamp",

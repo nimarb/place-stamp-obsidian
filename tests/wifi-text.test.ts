@@ -45,7 +45,7 @@ test("copy and paste round-trip exact SSIDs and same-name cities", () => {
 test("invalid edits identify the bad row and reject the whole draft", () => {
   const editor = createMappingTextEditor();
   for (const [bad, message] of [
-    ["Home: Berlin, DE", "line 2"],
+    ["Home: Berlin, DE", "Line 2"],
     ["Work: Munich", "Line 2"],
     ["Work: Munich, US (2867714)", "Line 2"],
     ["Work: Berlin, DE (2867714)", "Line 2"],
@@ -66,4 +66,32 @@ test("a saved but unavailable city can survive editing other rows", () => {
     { ssid: "Home", ...munich },
   ]);
   expect(() => editor.parse(text, [])).toThrow("Line 1");
+});
+
+test("bulk text and flow YAML enforce 100 entries and bound input before parsing", () => {
+  const editor = createMappingTextEditor();
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    ssid: "N" + i,
+    ...munich,
+  }));
+  const yaml = editor.format(rows);
+  expect(editor.parse(yaml)).toEqual(rows);
+  expect(() => editor.parse(yaml + "\nExtra: Berlin, DE")).toThrow("101");
+  expect(() => editor.format([...rows, { ssid: "Extra", ...munich }])).toThrow(
+    "100",
+  );
+  expect(() =>
+    editor.parse(
+      "{" +
+        Array.from({ length: 101 }, (_, i) => "N" + i + ': "Munich, DE"').join(
+          ", ",
+        ) +
+        "}",
+    ),
+  ).toThrow("101");
+  expect(() => editor.parse("#" + "é".repeat(32 * 1024))).toThrow("64 KiB");
+  expect(() => editor.parse("x".repeat(700_000))).toThrow("64 KiB");
+  expect(() => editor.parse("Home: {custom: A, custom: B}")).toThrow(
+    "custom and country",
+  );
 });

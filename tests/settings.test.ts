@@ -179,3 +179,76 @@ test("row edits reject malformed or duplicate stored mappings without deleting e
     expect(disk.wifiMappings).toEqual([mapping, broken]);
   }
 });
+
+test("unsafe synced formats fall back to a local name and cannot be saved", async () => {
+  const unsafe = '<img src="http://example.invalid/{{name}}">';
+  const store = new VaultSettings(
+    async () => ({ linkFormat: unsafe }),
+    async () => {
+      throw Error("unexpected write");
+    },
+  );
+  await store.reload();
+  expect(store.linkFormat).toBe("{{name}}");
+  await expect(store.setLinkFormat(unsafe)).rejects.toThrow("vault-relative");
+});
+
+test("100 settings mappings can be updated, and oversized sync data stays intact until explicitly repaired", async () => {
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    ...mapping,
+    ssid: "N" + i,
+  }));
+  let disk: Record<string, unknown> = { wifiMappings: rows };
+  const store = new VaultSettings(
+    async () => disk,
+    async (next) => {
+      disk = next;
+    },
+  );
+  await store.reload();
+  await store.setMapping("N0", city);
+  expect(store.wifiMappings).toHaveLength(100);
+  await expect(store.setMapping("Extra", city)).rejects.toThrow("100");
+  const oversized = [...rows, { ...mapping, ssid: "Extra" }];
+  await expect(
+    store.replaceMappings(store.wifiMappings, oversized),
+  ).rejects.toThrow("100");
+  disk = { wifiMappings: oversized, other: 42 };
+  await store.reload();
+  expect(store.mappingError).toContain("101");
+  expect(store.wifiMappings).toEqual([]);
+  expect(store.overflowSsids).toHaveLength(100);
+  await expect(store.validateMappings()).rejects.toThrow("100");
+  expect(disk.wifiMappings).toEqual(oversized);
+  await store.setMapping("N7");
+  expect(disk).toEqual({
+    wifiMappings: oversized.filter((row) => row.ssid !== "N7"),
+    other: 42,
+  });
+  expect(store.mappingError).toBeUndefined();
+  expect(store.wifiMappings).toHaveLength(100);
+});
+
+test("a burst during an active settings read shares one trailing read of the latest data", async () => {
+  const entered = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  let reads = 0;
+  const store = new VaultSettings(
+    async () => {
+      const sequence = ++reads;
+      if (sequence === 1) {
+        entered.resolve();
+        await release.promise;
+      }
+      return { linkFormat: sequence + "/{{name}}" };
+    },
+    async () => {},
+  );
+  const first = store.reload();
+  await entered.promise;
+  const burst = Array.from({ length: 30 }, () => store.reload());
+  release.resolve();
+  await Promise.all([first, ...burst]);
+  expect(reads).toBe(2);
+  expect(store.linkFormat).toBe("2/{{name}}");
+});

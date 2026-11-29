@@ -13,7 +13,12 @@ const city = "{{place-stamp:city}}",
 const link = `[[${city}]]`;
 function fill(input: string, names: PlaceNames, format = defaultLinkFormat) {
   let text = input;
-  for (const e of replacements(findTokens(input), names, format).reverse())
+  for (const e of replacements(
+    input,
+    findTokens(input),
+    names,
+    format,
+  ).reverse())
     text = text.slice(0, e.from) + e.text + text.slice(e.to);
   return text;
 }
@@ -122,4 +127,69 @@ test("a place name cannot add folders to a link but fills ordinary text", () => 
   expect(fill(link, { city: "Munich" }, "location/{{name}}")).toBe(
     "[[location/Munich]]",
   );
+});
+
+test("a template cannot stamp a location into malformed HTML or a resource URL", () => {
+  for (const tag of [
+    `<img data-${city}="1" src="http&#58;//example.invalid/daily/${city}">`,
+    `<img data-${city}="outer > inner"\n src='http:/example.invalid/${country}'>`,
+    `<img data-${city}=stray" src="http:/example.invalid/>/${country}">`,
+    `<${city} src='//example.invalid/${country}'>`,
+    `<img data-${city}="[label](local)" src="http:/example.invalid/${country}">`,
+    `//example.invalid/${city}`,
+    `http://[::1]/${city}`,
+    `[[nested [label] ${country}]]`,
+    `![picture](https://example.invalid/${city})`,
+  ]) {
+    const text = "Visited " + tag + "\n\nCity: " + city;
+    expect(fill(text, { city: "Munich", country: "Germany" })).toBe(
+      "Visited " + tag + "\n\nCity: Munich",
+    );
+  }
+  expect(findTokens(`<img data-${city}=1 src='/${city}'>`)).toHaveLength(0);
+  expect(
+    fill("The code `<img` is literal. " + city, { city: "Munich" }),
+  ).toEndWith(" Munich");
+});
+
+test("prospective values must stay in text or in their original standalone wikilink", () => {
+  const source = `---\ncity: "${city}"\n---\nVisited {{place-stamp:city-full}}.`;
+  expect(fill(source, { city: "Munich" }, "www.example.invalid/{{name}}")).toBe(
+    '---\ncity: "Munich"\n---\nVisited {{place-stamp:city-full}}.',
+  );
+  expect(fill(`${city}${link}`, { city: "Bang!" })).toBe(`${city}${link}`);
+  expect(
+    fill(
+      "Visited {{place-stamp:city-full}}.",
+      { city: "Munich" },
+      "my_places/`{{name}}`",
+    ),
+  ).toBe("Visited my_places/\\`Munich\\`.");
+});
+
+test("path formats allow local folders and suffixes and reject markup, URLs and traversal", () => {
+  for (const path of [
+    '<img src="https://example.invalid/{{name}}">',
+    "https://example.invalid/{{name}}",
+    "/{{name}}",
+    "../{{name}}",
+    "places/../{{name}}",
+    "a//{{name}}",
+    "C:/{{name}}",
+    "{{name}}/",
+    "./{{name}}",
+    "{{name}}\u0000",
+    "a\u2028{{name}}",
+    "a|{{name}}",
+  ])
+    expect(linkFormatError(path)).toBeDefined();
+  expect(linkFormatError("Meine Orte/{{name}} (besucht)")).toBeUndefined();
+});
+
+test("large prose and unclosed wiki delimiters scan without repeated suffix searches", () => {
+  const start = performance.now();
+  for (const prefix of ["a".repeat(128_000), "[[".repeat(25_000)]) {
+    expect(findTokens(prefix + "\n\n" + city)).toHaveLength(1);
+  }
+  expect(performance.now() - start).toBeLessThan(1500);
 });
