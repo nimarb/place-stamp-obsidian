@@ -89,11 +89,7 @@ export function createMappingTextEditor() {
       .trimEnd();
   }
 
-  function parse(
-    text: string,
-    original: WifiMapping[] = [],
-    lineOffset = 0,
-  ): WifiMapping[] {
+  function parse(text: string, lineOffset = 0): WifiMapping[] {
     checkTextSize(text);
     if (!text.trim()) return [];
     const lines = new LineCounter();
@@ -178,18 +174,6 @@ export function createMappingTextEditor() {
       const city =
         id === undefined ? matches[0] : matches.find((city) => city.id === id);
       if (city) return { ssid, countryCode, cityId: city.id };
-      // Keep unresolved saved entries editable when the snapshot lacks their city.
-      if (
-        name === "Unknown city" &&
-        id !== undefined &&
-        original.some(
-          (row) =>
-            row.ssid === ssid &&
-            row.cityId === id &&
-            row.countryCode === countryCode,
-        )
-      )
-        return { ssid, countryCode, cityId: id };
       throw new Error(
         line +
           "Could not find “" +

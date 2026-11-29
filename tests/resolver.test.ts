@@ -4,6 +4,7 @@ import { readOverride } from "../src/override";
 import type { LocationEstimate } from "../src/geojs";
 
 const mapping = { ssid: "Office", countryCode: "DE", cityId: 2867714 };
+const manualOverride = { countryCode: "DE", cityId: 2867714, expiresAt: null };
 const estimate: LocationEstimate = { countryCode: "FR" };
 function fixture() {
   const wifi = Promise.withResolvers<string | undefined>();
@@ -64,7 +65,7 @@ for (const mode of ["fill", "suggest"] as const) {
         const pending = f.run(mode);
         if (source === "coordinates") f.state.point = [52.52, 13.405];
         if (source === "manual")
-          f.state.manual = { ...mapping, cityId: 2950159 };
+          f.state.manual = { ...manualOverride, cityId: 2950159 };
         f.wifi.resolve(mapping.ssid);
         expect(await pending).toMatchObject({
           source: {
@@ -123,7 +124,7 @@ for (const mode of ["fill", "suggest"] as const) {
 }
 test("coordinates win even with an override, with country-only and ocean results preserved", async () => {
   const f = fixture();
-  f.state.manual = mapping;
+  f.state.manual = manualOverride;
   f.state.needCity = false;
   f.state.point = [52.52, 13.405];
   expect(await f.run("fill")).toMatchObject({
@@ -141,7 +142,8 @@ test("override status stays offline and reports expiry, an unreadable record, or
   for (const [raw, status] of [
     [null, "none"],
     [{ ...mapping, expiresAt: 1 }, "expired"],
-    ["old", "unavailable"],
+    [mapping, "unavailable"],
+    ["malformed", "unavailable"],
   ] as const) {
     const f = fixture();
     f.state.manual = raw;
@@ -155,7 +157,7 @@ test("override status stays offline and reports expiry, an unreadable record, or
     expect(f.calls).toEqual({ wifi: 1, ip: 0, prompt: 0 });
   }
   const f = fixture();
-  f.state.manual = mapping;
+  f.state.manual = manualOverride;
   expect(await f.run("override")).toMatchObject({
     source: "Device override",
     place: { city: "Munich" },

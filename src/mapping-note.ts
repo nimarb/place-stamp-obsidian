@@ -73,7 +73,7 @@ export class MappingNotes {
         "Add a fenced place-stamp-wifi block to the mapping note.",
       );
     const raw = text.slice(block.from, block.to).replace(/\r?\n$/, "");
-    return { raw, rows: this.codec.parse(raw, [], block.line) };
+    return { raw, rows: this.codec.parse(raw, block.line) };
   }
 
   async read(path: string) {

@@ -6,12 +6,12 @@ const berlin = { countryCode: "DE", cityId: 2950159 };
 test("bulk text accepts city names offline, preserves order, and accepts native clipboard line endings", () => {
   const editor = createMappingTextEditor();
   expect(
-    editor.parse("Home: munich, de\r\n\r\nOffice: Berlin, DE\r\n", []),
+    editor.parse("Home: munich, de\r\n\r\nOffice: Berlin, DE\r\n"),
   ).toEqual([
     { ssid: "Home", ...munich },
     { ssid: "Office", ...berlin },
   ]);
-  expect(editor.parse("", [])).toEqual([]);
+  expect(editor.parse("")).toEqual([]);
   expect(editor.format([])).toBe("");
 });
 
@@ -39,7 +39,7 @@ test("copy and paste round-trip exact SSIDs and same-name cities", () => {
   const copied = editor.format(entries);
   expect(copied).toContain("Springfield, US (4250542)");
   expect(copied).toContain("Springfield, US (4409896)");
-  expect(editor.parse(copied, [])).toEqual(entries);
+  expect(editor.parse(copied)).toEqual(entries);
 });
 
 test("invalid edits identify the bad row and reject the whole draft", () => {
@@ -54,18 +54,18 @@ test("invalid edits identify the bad row and reject the whole draft", () => {
     ["a".repeat(33) + ": Berlin, DE", "Line 2"],
     ["Work: [Berlin, DE]", "Line 2"],
   ] as const)
-    expect(() => editor.parse("Home: Munich, DE\n" + bad, [])).toThrow(message);
+    expect(() => editor.parse("Home: Munich, DE\n" + bad)).toThrow(message);
 });
 
-test("a saved but unavailable city can survive editing other rows", () => {
+test("a missing GeoNames city must be corrected before saving the draft", () => {
   const editor = createMappingTextEditor();
-  const missing = { ssid: "Missing", countryCode: "DE", cityId: 1 };
-  const text = editor.format([missing]);
-  expect(editor.parse(text + "\nHome: Munich, DE", [missing])).toEqual([
-    missing,
-    { ssid: "Home", ...munich },
+  const text = editor.format([
+    { ssid: "Missing", countryCode: "DE", cityId: 1 },
   ]);
-  expect(() => editor.parse(text, [])).toThrow("Line 1");
+  expect(() => editor.parse(text)).toThrow("Line 1");
+  expect(editor.parse("Missing: Munich, DE")).toEqual([
+    { ssid: "Missing", ...munich },
+  ]);
 });
 
 test("bulk text and flow YAML enforce 100 entries and bound input before parsing", () => {
