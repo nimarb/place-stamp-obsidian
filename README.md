@@ -41,9 +41,9 @@ dns office.example.com: Berlin, DE
 monitor CABIN123: { custom: Mitterdarching, country: DE }
 ```
 
-The first matching line wins. Monitor rules use the serial of a connected external display. DNS rules use an exact, case-insensitive search suffix on a connected physical network interface. A generic suffix such as `fritz.box` can match several networks. Put more specific rules first.
+The first match wins. Put external monitor serials and unique DNS suffixes above shared suffixes like `fritz.box`. DNS suffixes match in full, ignoring case.
 
-Rules are stored in the vault’s plugin settings. Detection runs locally on desktop when needed. Linux uses NetworkManager for DNS and X11 display information for monitors where available. On mobile, fills use note coordinates, a device override, or opt-in GeoJS.
+Rules are saved per vault and checked locally on desktop. Linux uses NetworkManager for DNS and X11 for monitors. Mobile uses note coordinates, a device override, or opt-in GeoJS.
 
 ## Commands
 
