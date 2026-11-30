@@ -10,7 +10,7 @@
     "build": "bun check && bun scripts/build.ts",
     "data:generate": "bun scripts/generate-geonames.ts",
     "package": "bun run build --zip",
-    "create-release": "gh workflow run release.yml --repo nimarb/place-stamp-obsidian --ref main"
+    "create-release": "bun scripts/create-release.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",

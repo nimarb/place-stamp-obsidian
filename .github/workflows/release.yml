@@ -6,6 +6,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      expected_version:
+        description: Expected manifest version (optional)
+        type: string
+        required: false
 
 permissions: {}
 
@@ -30,9 +35,15 @@ jobs:
       - run: bun test
       - run: bun run build
       - name: Check release inputs
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
         run: |
           version=$(jq -er '.version | select(test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"))' manifest.json)
           test "$version" = "$(jq -er .version package.json)"
+          if [ -n "$EXPECTED_VERSION" ] && [ "$version" != "$EXPECTED_VERSION" ]; then
+            echo 'The requested version differs from the version on main.' >&2
+            exit 1
+          fi
           test -s main.js
           printf 'Place Stamp %s from `%s`\n\n' "$version" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           sha256sum main.js manifest.json styles.css >> "$GITHUB_STEP_SUMMARY"
