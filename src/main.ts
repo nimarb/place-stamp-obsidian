@@ -15,12 +15,11 @@ import { createCitySearch, type PlaceNames } from "./geonames";
 import { placeRef, type ChosenPlace } from "./chosen-place";
 import { OverrideDateModal } from "./override-date-modal";
 import { CustomCityModal } from "./custom-city-modal";
-import { MappingNotes } from "./mapping-note";
 import { coordinateNames } from "./boundaries";
 import { frontmatter, noteCoordinates } from "./properties";
 import { describeOverride, overrideDurations, readOverride } from "./override";
 import { expandTemplate, insertTemplate } from "./templates";
-import { connectedSsid } from "./wifi";
+import { detectSignals, type SignalKind } from "./signals";
 import { Picker } from "./picker";
 import { readFillNote, replacements, placeEdits, type Edit } from "./tokens";
 import { VaultSettings } from "./settings";
@@ -46,29 +45,22 @@ export default class PlaceStampPlugin extends Plugin {
   private dialog?: Modal;
   private provider = geoJSProvider(requestUrl);
 
-  private readonly mappingNotes = new MappingNotes(this.app.vault);
   readonly settings = new VaultSettings(
     () => this.loadData(),
     (data) => this.saveData(data),
-    this.mappingNotes,
   );
   private readonly sources = {
     manual: () => readOverride(this.app.loadLocalStorage(overrideKey)),
-    refreshMappings: () =>
-      this.settings.wifiNote && Platform.isDesktopApp
-        ? this.settings.reload()
-        : undefined,
-    mappings: () => this.settings.wifiMappings,
+    mappings: () => (Platform.isDesktopApp ? this.settings.mappings : []),
     mappingError: () =>
       Platform.isDesktopApp ? this.settings.mappingError : undefined,
-    connectedSsid: () => connectedSsid(Platform),
+    detect: (kinds: SignalKind[]) => detectSignals(Platform, kinds),
     ipAllowed: () => this.app.loadLocalStorage(permissionKey) === true,
     locate: () => this.provider.locate(),
   };
 
   private settingsTab?: PlaceStampSettings;
   private stopDailyHook?: () => void;
-  private mappingRefresh?: number;
 
   refreshDailyHook() {
     if (!this.active) return;
@@ -96,33 +88,6 @@ export default class PlaceStampPlugin extends Plugin {
     this.settingsTab?.refresh();
   }
 
-  async chooseMappingCity(ssid: string) {
-    await this.run(async () => {
-      const source = this.settings.wifiNote ?? null;
-      const city = await this.pickCity();
-      if (city && this.active)
-        await this.settings.setMapping(ssid, city, source);
-    });
-  }
-
-  async validateMappings() {
-    try {
-      const open = this.app.workspace.activeEditor;
-      const count =
-        open?.editor && open.file && open.file.path === this.settings.wifiNote
-          ? this.mappingNotes.parseText(open.editor.getValue()).rows.length
-          : await this.settings.validateMappings();
-      new Notice(
-        count +
-          (count === 1 ? " valid Wi-Fi mapping." : " valid Wi-Fi mappings."),
-      );
-    } catch (error) {
-      new Notice((error as Error).message, 9000);
-    } finally {
-      this.settingsTab?.refresh();
-    }
-  }
-
   async onload() {
     await this.onExternalSettingsChange();
     this.active = true;
@@ -130,37 +95,6 @@ export default class PlaceStampPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => this.refreshDailyHook());
     this.settingsTab = new PlaceStampSettings(this);
     this.addSettingTab(this.settingsTab);
-    const vault = this.app.vault;
-    const refreshNote = (file: { path: string }) => {
-      const path = this.settings.wifiNote;
-      if (path !== file.path && !path?.startsWith(file.path + "/")) return;
-      window.clearTimeout(this.mappingRefresh);
-      this.mappingRefresh = window.setTimeout(() => {
-        this.mappingRefresh = undefined;
-        void this.onExternalSettingsChange().catch(
-          (error) => new Notice(String(error)),
-        );
-      }, 150);
-    };
-    this.registerEvent(vault.on("modify", refreshNote));
-    this.registerEvent(vault.on("create", refreshNote));
-    this.registerEvent(vault.on("delete", refreshNote));
-    this.registerEvent(
-      vault.on("rename", (file, oldPath) => {
-        const path = this.settings.wifiNote;
-        if (path === oldPath || path?.startsWith(oldPath + "/"))
-          void this.settings
-            .renameNote(oldPath, file.path)
-            .then(() => this.settingsTab?.refresh())
-            .catch((error) => new Notice(String(error)));
-        else refreshNote(file);
-      }),
-    );
-    this.addCommand({
-      id: "validate-wifi-mappings",
-      name: "Validate Wi-Fi mappings",
-      callback: () => void this.validateMappings(),
-    });
     this.addCommand({
       id: "show-current-override",
       name: "Show current override",
@@ -207,7 +141,6 @@ export default class PlaceStampPlugin extends Plugin {
   }
 
   onunload() {
-    window.clearTimeout(this.mappingRefresh);
     this.active = false;
     this.stopDailyHook?.();
     this.stopDailyHook = undefined;
@@ -289,11 +222,12 @@ export default class PlaceStampPlugin extends Plugin {
       context: () => (this.active ? { needCity: true } : undefined),
       accept: (result) => {
         let message: string;
-        if (result.source === "Wi-Fi mapping") {
-          const { place, ssid } = result;
+        if (result.source === "Place mapping") {
+          const { place, signal } = result;
           message =
-            "Connected Wi-Fi mapping\n" +
-            ssid +
+            signal.kind +
+            " " +
+            signal.id +
             " → " +
             [place.city, place.region, place.country]
               .filter(Boolean)
@@ -303,10 +237,8 @@ export default class PlaceStampPlugin extends Plugin {
           result.source === "No override"
         ) {
           message = describeOverride(result.manual);
-          if (result.source === "No override" && result.checkedWifi)
-            message += result.ssid
-              ? "\nNo mapping for connected Wi-Fi: " + result.ssid
-              : "\nConnected Wi-Fi name unavailable on this device.";
+          if (result.source === "No override" && result.checkedMappings)
+            message += "\nNo matching place rule.";
         } else return;
         new Notice(message, 8000);
       },

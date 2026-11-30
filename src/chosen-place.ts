@@ -55,11 +55,8 @@ export function readPlaceRef(value: unknown): PlaceRef | undefined {
     return { countryCode, cityId };
 }
 
-export function resolveRef(
-  ref: PlaceRef,
-  lookup = cityById,
-): ChosenPlace | undefined {
+export function resolveRef(ref: PlaceRef): ChosenPlace | undefined {
   return ref.cityId === undefined
     ? customCity(ref.customCity, ref.countryCode)
-    : lookup(ref.countryCode, ref.cityId);
+    : cityById(ref.countryCode, ref.cityId);
 }

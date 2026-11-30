@@ -1,16 +1,15 @@
 import {
   normalizePath,
+  Platform,
   Notice,
   PluginSettingTab,
   Setting,
   type SettingDefinition,
 } from "obsidian";
 import type PlaceStampPlugin from "./main";
-import { createCityIdLookup } from "./geonames";
-import { resolveRef } from "./chosen-place";
 import { formatPlaceName, linkFormatError } from "./tokens";
-import { maxWifiMappings, validSsid } from "./wifi";
-import { WifiTextModal } from "./wifi-text-modal";
+import { mappingExamples } from "./place-mappings";
+import { detectSignals, signalKinds } from "./signals";
 import { permissionKey, folderKey, templateFolder } from "./device-settings";
 
 function reportSaveFailure(error?: unknown) {
@@ -24,20 +23,6 @@ function reportSaveFailure(error?: unknown) {
 export class PlaceStampSettings extends PluginSettingTab {
   constructor(private readonly placeStamp: PlaceStampPlugin) {
     super(placeStamp.app, placeStamp);
-  }
-
-  private wifiEditor?: WifiTextModal;
-  private pendingNotePath = "";
-
-  // The file control edits a draft. Only the Link note action may write to the vault.
-  getControlValue(key: string): unknown {
-    if (key === "pendingNotePath") return this.pendingNotePath;
-    return super.getControlValue(key);
-  }
-
-  setControlValue(key: string, value: unknown) {
-    if (key !== "pendingNotePath") return super.setControlValue(key, value);
-    this.pendingNotePath = typeof value === "string" ? value : "";
   }
 
   private readonly refreshers = new Set<() => void>();
@@ -54,9 +39,6 @@ export class PlaceStampSettings extends PluginSettingTab {
     };
   }
   hide() {
-    this.wifiEditor?.close();
-    this.wifiEditor = undefined;
-    this.pendingNotePath = "";
     this.refreshers.clear();
   }
 
@@ -68,7 +50,7 @@ export class PlaceStampSettings extends PluginSettingTab {
       },
       {
         name: "Enable GeoJS on this device",
-        desc: "When note coordinates, a device override and mapped Wi-Fi are unavailable, use GeoJS.io to estimate your location from your public IP. When off, location lookup stays offline.",
+        desc: "When note coordinates, a device override and a matching place rule are unavailable, use GeoJS.io to estimate your location from your public IP. When off, location lookup stays offline.",
         render: (row) => this.geojs(row),
       },
       {
@@ -78,36 +60,10 @@ export class PlaceStampSettings extends PluginSettingTab {
       },
       { name: "Template folder", render: (row) => this.folder(row) },
       {
-        name: "Wi-Fi mapping note",
-        desc: "Choose a Markdown note to store your Wi-Fi mappings.",
-        visible: () => !this.placeStamp.settings.wifiNote,
-        control: {
-          type: "file",
-          key: "pendingNotePath",
-          placeholder: "Choose a note",
-          filter: (file) => file.extension === "md",
-        },
-      },
-      {
-        name: "Link note",
-        desc: "Merge your current Wi-Fi mappings into the selected note.",
-        visible: () => !this.placeStamp.settings.wifiNote,
-        disabled: () => !this.pendingNotePath,
-        action: () => void this.linkSelectedNote(),
-      },
-      {
-        name: "Wi-Fi mappings",
-        aliases: [
-          "SSID",
-          "mapping storage",
-          "mapping list",
-          "link a note",
-          "edit as text",
-          "validate mappings",
-        ],
+        name: "Place mappings",
+        aliases: ["monitor", "DNS search suffix"],
         render: (row) => this.mappings(row),
       },
-      { name: "Add Wi-Fi network", render: (row) => this.addNetwork(row) },
       {
         name: "Location data credits",
         render: (row) => this.credits(row.descEl),
@@ -243,160 +199,69 @@ export class PlaceStampSettings extends PluginSettingTab {
       );
   }
 
-  private async linkSelectedNote() {
-    try {
-      await this.placeStamp.settings.linkNote(this.pendingNotePath);
-    } catch (error) {
-      reportSaveFailure(error);
-    }
-    this.refresh();
-  }
-
   private mappings(row: Setting) {
-    const { app } = this;
-    row.setHeading();
+    const settings = this.placeStamp.settings;
     row.settingEl.addClass("place-stamp-mapping-section");
-    const containerEl = row.settingEl.createDiv();
-    const storage = containerEl.createDiv();
-    const list = containerEl.createDiv();
-    const renderMappings = () => {
-      storage.empty();
-      const { wifiNote, mappingError } = this.placeStamp.settings;
-      if (wifiNote) {
-        new Setting(storage)
-          .setName("Mapping storage")
-          .setDesc(wifiNote)
-          .addButton((b) =>
-            b.setButtonText("Open note").onClick(async () => {
-              const file = app.vault.getFileByPath(wifiNote);
-              if (!file) {
-                new Notice("Mapping note unavailable: " + wifiNote);
-                return;
-              }
-              await app.workspace.getLeaf(false).openFile(file);
-            }),
-          )
-          .addButton((b) =>
-            b
-              .setButtonText(
-                mappingError ? "Unlink with empty list" : "Unlink note",
-              )
-              .onClick(async () => {
-                try {
-                  await this.placeStamp.settings.unlinkNote(
-                    wifiNote,
-                    !!mappingError,
-                  );
-                } catch (error) {
-                  reportSaveFailure(error);
-                }
-                this.refresh();
-              }),
-          );
-      }
-      const controls = new Setting(storage)
-        .setName("Mapping list")
-        .addButton((b) =>
-          b
-            .setButtonText("Validate mappings")
-            .onClick(() => this.placeStamp.validateMappings()),
-        )
-        .addButton((b) =>
-          b
-            .setButtonText("Edit as text")
-            .setDisabled(!!mappingError)
-            .onClick(() => {
-              this.wifiEditor = new WifiTextModal(
-                app,
-                this.placeStamp.settings,
-                () => this.refresh(),
-              );
-              this.wifiEditor.open();
-            }),
-        );
-      controls.setDesc(
-        mappingError
-          ? mappingError +
-              (wifiNote
-                ? " Edit the linked note and validate again."
-                : " Remove unwanted networks below or edit wifiMappings in the plugin’s data.json.")
-          : `${this.placeStamp.settings.wifiMappings.length} of ${maxWifiMappings} mappings.`,
-      );
-      list.empty();
-      for (const ssid of this.placeStamp.settings.overflowSsids) {
-        new Setting(list).setName(ssid).addButton((b) =>
-          b.setButtonText("Remove").onClick(async () => {
-            try {
-              await this.placeStamp.settings.setMapping(ssid, undefined, null);
-            } catch (error) {
-              reportSaveFailure(error);
-            }
-            renderMappings();
-          }),
-        );
-      }
-      const lookup = createCityIdLookup();
-      for (const mapping of this.placeStamp.settings.wifiMappings) {
-        const city = resolveRef(mapping, lookup);
-        new Setting(list)
-          .setName(mapping.ssid)
-          .setDesc(
-            city
-              ? [city.city, city.region, city.country]
-                  .filter(Boolean)
-                  .join(", ")
-              : "City unavailable in bundled GeoNames",
-          )
-          .addButton((b) =>
-            b.setButtonText("Change city").onClick(async () => {
-              await this.placeStamp.chooseMappingCity(mapping.ssid);
-              renderMappings();
-            }),
-          )
-          .addExtraButton((b) =>
-            b
-              .setIcon("trash-2")
-              .setTooltip("Remove mapping")
-              .onClick(async () => {
-                try {
-                  await this.placeStamp.settings.setMapping(mapping.ssid);
-                } catch (error) {
-                  reportSaveFailure(error);
-                }
-                renderMappings();
-              }),
-          );
-      }
-    };
-    renderMappings();
-    const unsubscribe = this.onRefresh(renderMappings);
-    return () => {
-      unsubscribe();
-      containerEl.remove();
-    };
-  }
-
-  private addNetwork(row: Setting) {
-    let ssid = "";
-    row
-      .setDesc(
-        "Enter the exact, case-sensitive Wi-Fi name, then choose a city or enter your own.",
-      )
-      .addText((t) =>
-        t.setPlaceholder("Wi-Fi name (SSID)").onChange((value) => {
-          ssid = value;
-        }),
-      )
-      .addButton((b) =>
-        b.setButtonText("Choose city").onClick(async () => {
-          if (!validSsid(ssid)) {
-            new Notice("Enter a Wi-Fi name of 1–32 UTF-8 bytes.");
-            return;
+    row.setDesc(
+      "Enter one rule per line. The first matching rule wins. Monitor serials are case-sensitive. DNS search suffixes match exactly, ignoring case. These rules are shared across this vault and checked on desktop.",
+    );
+    row.descEl.createEl("pre", { text: mappingExamples });
+    row.descEl.createEl("code", {
+      text: "monitor CABIN123: { custom: Mitterdarching, country: DE }",
+    });
+    const panel = row.settingEl.createDiv();
+    const field = panel.createEl("textarea", {
+      cls: "place-stamp-mappings",
+      attr: { rows: "6", spellcheck: "false", "aria-label": "Place mappings" },
+    });
+    let base = settings.mappingText;
+    field.value = base;
+    const status = panel.createDiv({
+      attr: { role: "status" },
+      text: settings.mappingError,
+    });
+    const actions = new Setting(panel);
+    actions.addButton((button) =>
+      button.setButtonText("Save mappings").onClick(async () => {
+        button.setDisabled(true);
+        const draft = field.value;
+        try {
+          await settings.saveMappings(base, draft);
+          base = draft;
+          status.setText(settings.mappings.length + " place mappings saved.");
+        } catch (error) {
+          status.setText((error as Error).message);
+        } finally {
+          button.setDisabled(false);
+        }
+      }),
+    );
+    if (Platform.isDesktopApp) {
+      const detected = panel.createEl("pre", {
+        attr: { "aria-live": "polite" },
+      });
+      actions.addButton((button) =>
+        button.setButtonText("Show detected identifiers").onClick(async () => {
+          button.setDisabled(true);
+          try {
+            const signals = await detectSignals(Platform, signalKinds);
+            detected.setText(
+              signals
+                .map((signal) => JSON.stringify(signal.kind + " " + signal.id))
+                .join("\n") ||
+                "No external monitor serial or DNS search suffix detected.",
+            );
+          } finally {
+            button.setDisabled(false);
           }
-          await this.placeStamp.chooseMappingCity(ssid);
-          this.refresh();
         }),
       );
+    }
+    return this.onRefresh(() => {
+      if (field.value !== base) return;
+      field.value = base = settings.mappingText;
+      status.setText(settings.mappingError ?? "");
+    });
   }
 
   private credits(containerEl: HTMLElement) {
