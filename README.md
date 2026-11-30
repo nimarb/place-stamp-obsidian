@@ -54,7 +54,7 @@ Open the command palette and search for **Place Stamp**.
 | **Insert template and fill** | Insert a template at the cursor, add missing properties, and fill tokens throughout the note. |
 | **Choose place…** | Set or correct the city and country for this note. |
 | **Use this note’s coordinates** | Set the city and country from the note’s `coordinates` property offline. |
-| **Set place override** | Use a city on this device until tomorrow or until cleared. |
+| **Set place override** | Use a city on this device until tomorrow, through a preset or custom date, or until cleared. |
 | **Show current override** | See the active device override or matching Wi-Fi mapping. |
 | **Clear place override** | Remove this device’s saved override. |
 | **Validate Wi-Fi mappings** | Check the mappings in settings or in your linked note for errors. |

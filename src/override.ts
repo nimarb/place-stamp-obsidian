@@ -1,5 +1,35 @@
 import { readPlaceRef, resolveRef, type ChosenPlace } from "./chosen-place";
 
+export function overrideDurations(
+  today = new Date(),
+): { label: string; detail?: string; expiresAt: number | null | undefined }[] {
+  const midnight = (daysAhead: number) =>
+    new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate() + daysAhead,
+    ).getTime();
+  const weekday = (today.getDay() + 6) % 7; // Monday = 0.
+  const dated = (label: string, daysAhead: number) => ({
+    label,
+    detail:
+      "Through " +
+      new Date(midnight(daysAhead)).toLocaleDateString(undefined, {
+        dateStyle: "full",
+      }),
+    expiresAt: midnight(daysAhead + 1),
+  });
+  return [
+    { label: "Until cleared", expiresAt: null },
+    { label: "Until tomorrow", expiresAt: midnight(1) },
+    dated("Until Friday", (4 - weekday + 7) % 7),
+    dated("Until Sunday", 6 - weekday),
+    dated("Until Friday next week", 11 - weekday),
+    dated("Until Sunday next week", 13 - weekday),
+    { label: "Custom date…", expiresAt: undefined },
+  ];
+}
+
 type OverrideStatus =
   | { status: "none" | "expired" | "unavailable" }
   | { status: "active"; place: ChosenPlace; expiresAt: number | null };
