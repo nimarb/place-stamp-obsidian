@@ -8,10 +8,10 @@ Add your current location to your Obsidian note. For example, track your locatio
 
 First, the plugin acquires your location. This happens through either:
 
-1. Using your saved location
-2. Using the location you mapped to your WiFI SSID
-3. Inserting coordinates on mobile through the Obsidian Maps plugin
-4. Or guesstimating your current location through your public IP address via [GeoJS](https://geojs.io)
+1. Coordinates in the note (for example, added on mobile through Obsidian Maps)
+2. Your saved device override
+3. The first matching desktop place rule
+4. An estimate from your public IP address, if you enable [GeoJS](https://geojs.io)
 
 If this only returns your coordinates, we convert the coordinates into a city/country name using a bundled [GeoNames](https://geonames.org) database.
 
@@ -31,18 +31,19 @@ Then, PlaceStamp replaces:
 
 and so on.
 
-### Using your WiFi SSID to set your location
+### Map a monitor or DNS search suffix to a city
 
-Often, you are in a place with a known WiFi. Makes it easy to determine where you are. Thus, we can use this info.
-
-In the settings, you can map WiFis to places. If your WiFi place is not in the GeoNames database, you have to insert as custom location. You can edit this as YAML as well:
+In **Settings → Place Stamp → Place mappings**, choose **Show detected identifiers** on desktop. Copy a key into the text box, add a city and country code, then choose **Save mappings**.
 
 ```yaml
-Home: Munich, DE
-Cabin WiFi: { custom: Mitterdarching, country: DE }
+monitor ABC123: Munich, DE
+dns office.example.com: Berlin, DE
+monitor CABIN123: { custom: Mitterdarching, country: DE }
 ```
 
-You can also save those overrides in a note you specify.
+The first matching line wins. Monitor rules use the serial of a connected external display. DNS rules use an exact, case-insensitive search suffix on a connected physical network interface. A generic suffix such as `fritz.box` can match several networks. Put more specific rules first.
+
+Rules are stored in the vault’s plugin settings. Detection runs locally on desktop when needed. Linux uses NetworkManager for DNS and X11 display information for monitors where available. On mobile, fills use note coordinates, a device override, or opt-in GeoJS.
 
 ## Commands
 
@@ -50,14 +51,13 @@ Open the command palette and search for **Place Stamp**.
 
 | Command | What it does |
 | --- | --- |
-| **Fill place placeholders** | Fill tokens using note coordinates, a device override, mapped Wi-Fi, or opt-in GeoJS, in that order. |
+| **Fill place placeholders** | Fill tokens using note coordinates, a device override, a matching place rule, or opt-in GeoJS, in that order. |
 | **Insert template and fill** | Insert a template at the cursor, add missing properties, and fill tokens throughout the note. |
 | **Choose place…** | Set or correct the city and country for this note. |
 | **Use this note’s coordinates** | Set the city and country from the note’s `coordinates` property offline. |
 | **Set place override** | Use a city on this device until tomorrow, through a preset or custom date, or until cleared. |
-| **Show current override** | See the active device override or matching Wi-Fi mapping. |
+| **Show current override** | See the active device override or matching place rule. |
 | **Clear place override** | Remove this device’s saved override. |
-| **Validate Wi-Fi mappings** | Check the mappings in settings or in your linked note for errors. |
 
 ## Development
 

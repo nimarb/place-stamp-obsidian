@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import type { WifiMapping } from "../src/wifi";
 import { setup, template } from "./obsidian-host";
 
 test("Daily Notes creates and fills today's journal once on desktop and mobile, and preserves live edits", async () => {
@@ -290,21 +289,22 @@ test("expired overrides fall through to GeoJS and cancelling either picker prese
   expect(host.requests).toBe(1);
 });
 
-const office: WifiMapping = {
-  ssid: "Test Wi-Fi",
-  countryCode: "DE",
-  cityId: 2867714,
-};
 const mappedSettings = {
-  wifiMappings: [office],
+  mappingText: "dns office.example: Munich, DE",
   linkFormat: "location/{{name}}",
 };
+const macDns =
+  "DNS configuration (for scoped queries)\nresolver #1\n  if_index : 14 (en0)\n  search domain[0] : OFFICE.example.";
 
-test("exact connected SSID fills city and country on desktop without asking for GeoJS", async () => {
-  for (const radio of [
-    { os: "mac", output: JSON.stringify(office.ssid) },
-    { os: "windows", output: JSON.stringify([office.ssid]) },
-    { os: "linux", output: ":4775657374\n*:546573742057692d4669\n" },
+test("desktop DNS rules fill through the built bundle without using GeoJS", async () => {
+  for (const native of [
+    { os: "mac", output: macDns },
+    { os: "windows", output: "OFFICE.example\r\n" },
+    {
+      os: "linux",
+      output:
+        "GENERAL.TYPE:ethernet\nGENERAL.STATE:100 (connected)\nIP4.DOMAIN[1]:office.example\n",
+    },
   ] as const) {
     const host = await setup(
       template,
@@ -312,39 +312,29 @@ test("exact connected SSID fills city and country on desktop without asking for 
       mappedSettings,
       false,
       undefined,
-      radio,
+      native,
     );
     host.run();
     await Bun.sleep(0);
     expect(host.text).toContain('city: "[[location/Munich]]"');
     expect(host.text).toContain('country: "[[location/Germany]]"');
     expect(host.requests).toBe(0);
-    expect(host.wifiCommands).toHaveLength(1);
-    expect(host.wifiCommands[0]?.[0]).toBe(
-      {
-        mac: "/usr/bin/osascript",
-        windows:
-          "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-        linux: "/usr/bin/nmcli",
-      }[radio.os],
-    );
-    expect(host.wifiCommands[0]?.join(" ")).not.toContain(office.ssid);
+    expect(host.nativeCommands).toHaveLength(1);
+    expect(host.nativeCommands[0]?.join(" ")).not.toContain("office.example");
     host.global("show-current-override");
     await Bun.sleep(0);
-    expect(host.notices.pop()).toContain("Test Wi-Fi → Munich");
+    expect(host.notices.pop()).toContain("dns office.example → Munich");
   }
 });
 
-test("unavailable, redacted, ambiguous, unknown and case-different SSIDs fall through", async () => {
-  for (const radio of [
-    { os: "mac", output: "null" },
-    { os: "mac", output: '"<redacted>"' },
-    { os: "mac", output: '"Other"' },
-    { os: "mac", output: '"test wi-fi"' },
-    { os: "mac", output: '"Test Wi-Fi "' },
+test("missing tools, tunnel-only suffixes, other domains and mobile fall through", async () => {
+  for (const native of [
     { os: "mac" },
-    { os: "windows", output: '["Test Wi-Fi","Other"]' },
-    { os: "linux", output: ":546573742057692d4669\n" },
+    { os: "mac", output: macDns.replace("en0", "utun1") },
+    {
+      os: "mac",
+      output: macDns.replace("OFFICE.example", "sub.office.example"),
+    },
     { os: "mobile" },
   ] as const) {
     const host = await setup(
@@ -353,7 +343,7 @@ test("unavailable, redacted, ambiguous, unknown and case-different SSIDs fall th
       mappedSettings,
       true,
       undefined,
-      radio,
+      native,
     );
     host.run();
     await Bun.sleep(0);
@@ -361,12 +351,11 @@ test("unavailable, redacted, ambiguous, unknown and case-different SSIDs fall th
     await Bun.sleep(0);
     expect(host.text).toContain("Berlin");
     expect(host.requests).toBe(1);
-    if (radio.os === "mobile") expect(host.nativeLoads).toBe(0);
+    if (native.os === "mobile") expect(host.nativeLoads).toBe(0);
   }
 });
-
-test("switching notes during an SSID read cannot write to either note or trigger GeoJS", async () => {
-  let finish!: (ssid: string) => void;
+test("switching notes during a DNS read cannot write to either note or trigger GeoJS", async () => {
+  let finish!: (output: string) => void;
   const wait = new Promise<string>((r) => {
     finish = r;
   });
@@ -388,24 +377,24 @@ test("switching notes during an SSID read cannot write to either note or trigger
       path: "other.md",
     },
   };
-  finish('"Test Wi-Fi"');
+  finish(macDns);
   await Bun.sleep(0);
   expect(host.transactions).toBe(0);
   expect(host.requests).toBe(0);
 });
-test("Choose place refreshes its suggestion when note coordinates arrive during Wi-Fi lookup", async () => {
-  const wifi = Promise.withResolvers<string>();
+test("Choose place refreshes its suggestion when note coordinates arrive during rule lookup", async () => {
+  const query = Promise.withResolvers<string>();
   const host = await setup(
     template,
     "pages/test.md",
     mappedSettings,
     true,
     undefined,
-    { os: "mac", wait: wifi.promise },
+    { os: "mac", wait: query.promise },
   );
   host.run("choose-place");
   host.edit("---\ncoordinates: [52.52, 13.405]\n---\n");
-  wifi.resolve('"Test Wi-Fi"');
+  query.resolve(macDns);
   await Bun.sleep(0);
   expect(host.suggestions("")[0]).toMatchObject({
     city: "Berlin",
@@ -415,7 +404,7 @@ test("Choose place refreshes its suggestion when note coordinates arrive during 
   host.cancel();
 });
 
-test("custom names fill through a mobile device override and desktop Wi-Fi with no IP request", async () => {
+test("custom names fill through a mobile device override and desktop mappings with no IP request", async () => {
   const custom = { customCity: "Mitterdarching", countryCode: "DE" };
   for (const device of ["mobile", "mac"] as const) {
     const host = await setup(
@@ -423,7 +412,8 @@ test("custom names fill through a mobile device override and desktop Wi-Fi with 
       "pages/test.md",
       {
         linkFormat: "location/{{name}}",
-        wifiMappings: [{ ssid: "Cabin", ...custom }],
+        mappingText:
+          "dns office.example: {custom: Mitterdarching, country: DE}",
       },
       false,
       device === "mobile"
@@ -431,7 +421,7 @@ test("custom names fill through a mobile device override and desktop Wi-Fi with 
             ["place-stamp:place-override", { ...custom, expiresAt: null }],
           ])
         : undefined,
-      { os: device, output: '"Cabin"' },
+      { os: device, output: macDns },
     );
     host.run();
     await Bun.sleep(0);
@@ -450,54 +440,6 @@ test("custom names fill through a mobile device override and desktop Wi-Fi with 
     host.choose("");
     await Bun.sleep(0);
     expect(host.notices.pop()).toBe("Mitterdarching, Germany");
-    host.global("validate-wifi-mappings");
-    await Bun.sleep(0);
-    expect(host.notices.pop()).toBe("1 valid Wi-Fi mapping.");
-  }
-});
-
-test("the validation command reads unsaved edits in the active linked note", async () => {
-  const file = "Private/Networks.md";
-  const valid = "Notes\n\n```place-stamp-wifi\nHome: Munich, DE\n```\n";
-  const host = await setup(valid, file, { wifiNote: file }, false);
-  host.edit(valid.replace("Munich", "Muncih"));
-  host.global("validate-wifi-mappings");
-  await Bun.sleep(0);
-  expect(host.notices.pop()).toContain("Line 4.");
-  expect(host.transactions).toBe(0);
-  host.edit(valid);
-  host.global("validate-wifi-mappings");
-  await Bun.sleep(0);
-  expect(host.notices.pop()).toBe("1 valid Wi-Fi mapping.");
-  expect(host.requests).toBe(0);
-});
-
-test("broken mapping notes report an override error and allow Ethernet to use GeoJS", async () => {
-  for (const output of ["null", '"Office"']) {
-    const host = await setup(
-      template,
-      "pages/test.md",
-      { wifiNote: "missing.md" },
-      true,
-      undefined,
-      { os: "mac", output },
-    );
-    host.global("show-current-override");
-    await Bun.sleep(0);
-    expect(host.notices.pop()).toContain("missing.md");
-    expect(host.requests).toBe(0);
-    host.run();
-    await Bun.sleep(0);
-    if (output === "null") {
-      expect(host.requests).toBe(1);
-      host.finish();
-      await Bun.sleep(0);
-      expect(host.text).toContain("[[Berlin]]");
-    } else {
-      expect(host.requests).toBe(0);
-      expect(host.notices.pop()).toContain("missing.md");
-      expect(host.text).toBe(template);
-    }
   }
 });
 
@@ -520,4 +462,106 @@ test("daily autofill leaves resource placeholders alone and ignores an unsafe sy
   await host.dailyNote();
   expect(host.text).toBe("Visited FixtureCity.\n\nPhoto: " + img);
   expect(host.requests).toBe(0);
+});
+
+test("an external monitor and scoped DNS can both match; the first configured rule wins", async () => {
+  const displays = JSON.stringify({
+    SPDisplaysDataType: [
+      {
+        spdisplays_ndrvs: [
+          {
+            spdisplays_connection_type: "spdisplays_internal",
+            spdisplays_online: "spdisplays_yes",
+            "_spdisplays_display-serial-number": "BUILTIN",
+          },
+          {
+            spdisplays_online: "spdisplays_yes",
+            "_spdisplays_display-serial-number": "DESK123",
+          },
+        ],
+      },
+    ],
+  });
+  const monitor = "monitor DESK123: Munich, DE",
+    dns = "dns office.example: Berlin, DE";
+  for (const [rules, expected] of [
+    [[monitor, dns], "Munich"],
+    [[dns, monitor], "Berlin"],
+  ] as const) {
+    const host = await setup(
+      template,
+      "test.md",
+      {
+        mappingText: ["monitor BUILTIN: London, GB (2643743)", ...rules].join(
+          "\n",
+        ),
+      },
+      false,
+      undefined,
+      {
+        os: "mac",
+        outputFor: (file) =>
+          file.endsWith("system_profiler") ? displays : macDns,
+      },
+    );
+    host.run();
+    await Bun.sleep(0);
+    expect(host.text).toContain("[[" + expected + "]]");
+    expect(host.nativeCommands).toHaveLength(2);
+    expect(host.requests).toBe(0);
+  }
+});
+
+test("a missing monitor serial leaves the DNS rule available", async () => {
+  const host = await setup(
+    template,
+    "test.md",
+    { mappingText: "monitor ABC: Munich, DE\ndns office.example: Berlin, DE" },
+    false,
+    undefined,
+    {
+      os: "mac",
+      outputFor: (file) => (file.endsWith("scutil") ? macDns : undefined),
+    },
+  );
+  host.run();
+  await Bun.sleep(0);
+  expect(host.text).toContain("[[Berlin]]");
+  expect(host.requests).toBe(0);
+});
+
+test("Windows and Linux monitor outputs resolve offline", async () => {
+  const bytes = new Uint8Array(128);
+  bytes.set([0, 255, 255, 255, 255, 255, 255, 0]);
+  bytes[57] = 255;
+  bytes.set(new TextEncoder().encode("DESK123\n"), 59);
+  bytes[127] = -bytes.reduce((sum, b) => sum + b, 0) & 255;
+  const edid = Array.from(bytes, (b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .match(/.{32}/g)!
+    .map((line) => "    " + line)
+    .join("\n");
+  const xrandr =
+    "eDP-1 connected\n  EDID:\n" +
+    edid +
+    "\nHDMI-1 connected\n  EDID:\n" +
+    edid +
+    "\n";
+  for (const native of [
+    { os: "windows", output: "DESK123\r\n" },
+    { os: "linux", output: xrandr },
+  ] as const) {
+    const host = await setup(
+      template,
+      "test.md",
+      { mappingText: "monitor DESK123: Munich, DE" },
+      false,
+      undefined,
+      native,
+    );
+    host.run();
+    await Bun.sleep(0);
+    expect(host.text).toContain("[[Munich]]");
+    expect(host.requests).toBe(0);
+  }
 });

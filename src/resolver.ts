@@ -3,7 +3,8 @@ import { coordinateNames } from "./boundaries";
 import type { LocationEstimate } from "./geojs";
 import { resolveNames, type ResolvedPlace } from "./geonames";
 import { readOverride } from "./override";
-import { mappedCity, type WifiMapping } from "./wifi";
+import type { PlaceMapping } from "./place-mappings";
+import type { Signal, SignalKind } from "./signals";
 
 type Manual = ReturnType<typeof readOverride>;
 export type Resolution =
@@ -16,20 +17,18 @@ export type Resolution =
       place: ChosenPlace;
       manual: Extract<Manual, { status: "active" }>;
     }
-  | { source: "Wi-Fi mapping"; place: ChosenPlace; ssid: string }
+  | { source: "Place mapping"; place: ChosenPlace; signal: Signal }
   | {
       source: "No override";
       manual: Manual;
-      checkedWifi: boolean;
-      ssid?: string;
+      checkedMappings: boolean;
     };
 
 interface Sources {
   manual(): Manual;
-  mappings(): WifiMapping[];
+  mappings(): PlaceMapping[];
   mappingError?(): string | undefined;
-  refreshMappings?(): Promise<void> | undefined;
-  connectedSsid(): Promise<string | undefined>;
+  detect(kinds: SignalKind[]): Promise<Signal[]>;
   ipAllowed(): boolean;
   locate(): Promise<LocationEstimate>;
 }
@@ -49,9 +48,8 @@ export async function resolvePlace<T extends NoteContext>(
   sources: Sources,
   request: Request<T>,
 ) {
-  let checkedWifi = false,
-    ssid: string | undefined;
-  let refreshedMappings = false;
+  const checked = new Set<SignalKind>();
+  const signals: Signal[] = [];
   let ip: PromiseSettledResult<LocationEstimate> | undefined;
   for (;;) {
     const context = request.context();
@@ -71,31 +69,36 @@ export async function resolvePlace<T extends NoteContext>(
         { source: "Device override", manual, place: manual.place },
         context,
       );
-    if (!refreshedMappings) {
-      refreshedMappings = true;
-      const pending = sources.refreshMappings?.();
-      if (pending) {
-        await pending;
-        continue;
-      }
-    }
-    const mappings = sources.mappings();
     const mappingError = sources.mappingError?.();
-    if ((mappings.length || mappingError) && !checkedWifi) {
-      checkedWifi = true;
-      ssid = await sources.connectedSsid();
+    if (mappingError) throw new Error(mappingError);
+    const mappings = sources.mappings();
+    const missing = [...new Set(mappings.map((row) => row.kind))].filter(
+      (kind) => !checked.has(kind),
+    );
+    if (missing.length) {
+      for (const kind of missing) checked.add(kind);
+      signals.push(...(await sources.detect(missing)));
       continue;
     }
-    if (mappingError && (ssid || request.mode === "override"))
-      throw new Error(mappingError);
-    const place = mappedCity(mappings, ssid);
-    if (place && ssid)
-      return request.accept({ source: "Wi-Fi mapping", ssid, place }, context);
+    const match = mappings.find((row) =>
+      signals.some(
+        (signal) => signal.kind === row.kind && signal.id === row.id,
+      ),
+    );
+    if (match)
+      return request.accept(
+        {
+          source: "Place mapping",
+          signal: { kind: match.kind, id: match.id },
+          place: match.place,
+        },
+        context,
+      );
     const offline = request.mode === "override" || !sources.ipAllowed();
     if (offline) {
       if (request.mode === "suggest" || ip) return;
       return request.accept(
-        { source: "No override", manual, ssid, checkedWifi },
+        { source: "No override", manual, checkedMappings: checked.size > 0 },
         context,
       );
     }

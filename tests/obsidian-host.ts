@@ -1,5 +1,4 @@
 import { expect } from "bun:test";
-import type { WifiMapping } from "../src/wifi";
 import type { CityChoice } from "../src/geonames";
 import type { TFile } from "obsidian";
 import { readFileSync } from "node:fs";
@@ -29,12 +28,12 @@ export const template =
 type TestSettings = {
   autoFillDailyNotes?: boolean;
   linkFormat?: string;
-  wifiMappings?: WifiMapping[];
-  wifiNote?: string;
+  mappingText?: string;
 };
-type Radio = {
+type NativeFixture = {
   os: "mac" | "windows" | "linux" | "mobile";
   output?: string;
+  outputFor?: (file: string) => string | undefined;
   wait?: Promise<string>;
 };
 export async function setup(
@@ -43,12 +42,12 @@ export async function setup(
   data: TestSettings | null = null,
   consent = true,
   local = new Map<string, unknown>(),
-  radio?: Radio,
+  native?: NativeFixture,
 ) {
   let text = initial,
     requests = 0,
     transactions = 0;
-  const wifiCommands: string[][] = [];
+  const nativeCommands: string[][] = [];
   let nativeLoads = 0;
   let finish!: (value: unknown) => void;
   const pending = new Promise((resolve) => {
@@ -200,7 +199,7 @@ export async function setup(
     module: hostModule,
     exports: hostModule.exports,
     require: (id: string) => {
-      if (radio?.os === "mobile" && id.startsWith("node:")) {
+      if (native?.os === "mobile" && id.startsWith("node:")) {
         nativeLoads++;
         throw new Error("Native module unavailable on mobile: " + id);
       }
@@ -215,10 +214,15 @@ export async function setup(
             cb: (error: Error | null, output?: string) => void,
           ) => {
             expect(opts.shell).toBeUndefined();
-            wifiCommands.push([file, ...args]);
-            if (radio?.wait) void radio.wait.then((out) => cb(null, out));
-            else if (radio?.output === undefined) cb(new Error("unavailable"));
-            else cb(null, radio.output);
+            nativeCommands.push([file, ...args]);
+            if (native?.wait) void native.wait.then((out) => cb(null, out));
+            else {
+              const output = native?.outputFor
+                ? native.outputFor(file)
+                : native?.output;
+              if (output === undefined) cb(new Error("unavailable"));
+              else cb(null, output);
+            }
           },
         };
       }
@@ -234,10 +238,10 @@ export async function setup(
           ) => folder.children.forEach(visit),
         },
         Platform: {
-          isDesktopApp: radio?.os !== "mobile",
-          isMacOS: radio?.os === "mac" || radio?.os === "mobile",
-          isWin: radio?.os === "windows",
-          isLinux: radio?.os === "linux",
+          isDesktopApp: native?.os !== "mobile",
+          isMacOS: native?.os === "mac" || native?.os === "mobile",
+          isWin: native?.os === "windows",
+          isLinux: native?.os === "linux",
         },
         Plugin,
         Notice,
@@ -303,7 +307,7 @@ export async function setup(
       templateText = value;
     },
     notices,
-    wifiCommands,
+    nativeCommands,
     get nativeLoads() {
       return nativeLoads;
     },

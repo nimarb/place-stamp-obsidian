@@ -40,16 +40,15 @@ Complete this phase when the command produces exact `city: "[[Berlin]]"` and `co
 - [x] **Use this note’s coordinates** resolves a saved Maps point offline. Ordinary fill and template insertion also prefer that point.
 - [x] Tested all three commands in macOS Obsidian 1.15.1 Live Preview on 2026-11-28. Inserting the Place Stamp template into a note with central Munich coordinates filled Munich and Germany. Choosing Springfield, Illinois corrected both fields. Using the note’s coordinates restored Munich and Germany. Verified the saved Markdown. Windows and iPhone verification of these commands is still pending.
 - [x] Version 0.0.4 adds **Set place override**, **Show current override** and **Clear place override**. Store the GeoNames city ID, country code and optional expiry in vault-specific device-local storage. Both fill commands prefer saved note coordinates, then the active override, then GeoJS. “Until tomorrow” expires at the next local midnight.
-- [x] Version 0.0.5 adds vault SSID-to-city mappings. Check only when needed, ahead of GeoJS and after note coordinates or a manual override. Cover unavailable, redacted, unrecognized and case-different SSIDs, skipped mobile reads and editor switches in the bundled-command tests.
-- [x] Added the requested network mapping through Place Stamp settings in Obsidian 1.15.1 on macOS. Verified the stored Munich GeoNames ID. The live SSID check reported unavailable on this Mac. Positive matches were tested with simulated desktop responses.
+- [x] Support ordered monitor and DNS rules in a single vault setting. Validate the rule text and detect only configured categories during fills.
 
 ### Refactor and verification, version 0.0.6
 
 - [x] Share source selection between Fill, Insert, Choose place and Show current override. Refresh the note and check device state after asynchronous reads. Reuse parsed properties and token positions while the editor buffer is unchanged.
 - [x] Preserve selected prose with properties-only templates and expand title, date and time as YAML strings. In macOS Obsidian 1.15.1 Live Preview, inserting a properties-only template over a selected sentence preserved the selection, stored a title containing an apostrophe and filled the Berlin and Germany links from the template’s coordinates. Verified the saved Markdown.
-- [x] Serialize vault settings changes and reloads. Test failed writes and retries with pending link format edits and Wi-Fi mapping changes. Verify the development vault’s existing settings survive the upgrade.
+- [x] Serialize vault settings changes and reloads. Test failed writes and retries with pending link format edits and place mapping changes. Verify the development vault’s existing settings survive the upgrade.
 - [x] Limit city search to the best 50 matches. Compared all result IDs and their order against version 0.0.5 for 22 queries. The index still lives for one picker session.
-- [ ] Verify on physical iPhone and Windows hardware. Automated bundle checks exercise the Windows Wi-Fi path and mobile fallback.
+- [ ] Verify on physical iPhone and Windows hardware. Automated bundle checks exercise the Windows DNS path and mobile fallback.
 
 ## 4. Add the one-command journal workflow
 

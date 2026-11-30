@@ -58,19 +58,6 @@ export function cityById(countryCode: string, cityId: number) {
   return row && choice(countryCode, row);
 }
 
-// A settings list can contain many networks in the same country.
-export function createCityIdLookup() {
-  const countries = new Map<string, Map<number, CityChoice>>();
-  return (code: string, id: number) => {
-    let cities = countries.get(code);
-    if (!cities) {
-      cities = new Map(citiesInCountry(code).map((city) => [city.id, city]));
-      countries.set(code, cities);
-    }
-    return cities.get(id);
-  };
-}
-
 export function fold(text: string) {
   return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 }
