@@ -1,6 +1,6 @@
 {
   "name": "place-stamp",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "license": "MIT",
   "packageManager": "bun@1.4.5",
