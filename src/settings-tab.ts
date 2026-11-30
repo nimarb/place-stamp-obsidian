@@ -13,9 +13,6 @@ import { maxWifiMappings, validSsid } from "./wifi";
 import { WifiTextModal } from "./wifi-text-modal";
 import { permissionKey, folderKey, templateFolder } from "./device-settings";
 
-export const disclosure =
-  "Use GeoJS.io to estimate your location from your public IP. The order of precedence becomes: note coordinates, your manual override, mapped Wi-Fi then GeoJS.";
-
 function reportSaveFailure(error?: unknown) {
   new Notice(
     error instanceof Error
@@ -70,8 +67,8 @@ export class PlaceStampSettings extends PluginSettingTab {
         render: (row) => this.daily(row),
       },
       {
-        name: "Allow GeoJS on this device",
-        desc: disclosure,
+        name: "Enable GeoJS on this device",
+        desc: "When note coordinates, a device override and mapped Wi-Fi are unavailable, use GeoJS.io to estimate your location from your public IP. When off, location lookup stays offline.",
         render: (row) => this.geojs(row),
       },
       {

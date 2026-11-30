@@ -1,5 +1,4 @@
 import {
-  App,
   Editor,
   MarkdownView,
   moment,
@@ -8,24 +7,24 @@ import {
   Notice,
   Plugin,
   requestUrl,
-  Setting,
   TFile,
   Vault,
 } from "obsidian";
 import { geoJSProvider } from "./geojs";
 import { createCitySearch, type PlaceNames } from "./geonames";
 import { placeRef, type ChosenPlace } from "./chosen-place";
+import { OverrideDateModal } from "./override-date-modal";
 import { CustomCityModal } from "./custom-city-modal";
 import { MappingNotes } from "./mapping-note";
 import { coordinateNames } from "./boundaries";
 import { frontmatter, noteCoordinates } from "./properties";
-import { describeOverride, readOverride } from "./override";
+import { describeOverride, overrideDurations, readOverride } from "./override";
 import { expandTemplate, insertTemplate } from "./templates";
 import { connectedSsid } from "./wifi";
 import { Picker } from "./picker";
 import { readFillNote, replacements, placeEdits, type Edit } from "./tokens";
 import { VaultSettings } from "./settings";
-import { PlaceStampSettings, disclosure } from "./settings-tab";
+import { PlaceStampSettings } from "./settings-tab";
 import { permissionKey, templateFolder, overrideKey } from "./device-settings";
 import { resolvePlace } from "./resolver";
 import { hookDailyNotes } from "./daily-notes";
@@ -39,34 +38,6 @@ function readEditor<T>(editor: Editor, parse: (text: string) => T) {
       snapshot = { text, value: parse(text) };
     return snapshot.value;
   };
-}
-
-class PermissionDialog extends Modal {
-  allowed = false;
-  constructor(
-    app: App,
-    private finish: (allowed: boolean) => void,
-  ) {
-    super(app);
-  }
-  onOpen() {
-    this.setTitle("Use GeoJS on this device?");
-    this.contentEl.createEl("p", { text: disclosure });
-    new Setting(this.contentEl)
-      .addButton((b) => b.setButtonText("Cancel").onClick(() => this.close()))
-      .addButton((b) =>
-        b
-          .setButtonText("Allow GeoJS")
-          .setCta()
-          .onClick(() => {
-            this.allowed = true;
-            this.close();
-          }),
-      );
-  }
-  onClose() {
-    this.finish(this.allowed);
-  }
 }
 
 export default class PlaceStampPlugin extends Plugin {
@@ -259,17 +230,6 @@ export default class PlaceStampPlugin extends Plugin {
     );
   }
 
-  private async allowLookup() {
-    if (this.app.loadLocalStorage(permissionKey) === true) return true;
-    const allowed = await new Promise<boolean>((resolve) => {
-      this.dialog = new PermissionDialog(this.app, resolve);
-      this.dialog.open();
-    });
-    this.dialog = undefined;
-    if (allowed && this.active) this.app.saveLocalStorage(permissionKey, true);
-    return allowed;
-  }
-
   private async run(action: () => void | Promise<void>) {
     if (this.busy) {
       new Notice("Another Place Stamp command is in progress.");
@@ -356,26 +316,29 @@ export default class PlaceStampPlugin extends Plugin {
   private async setOverride() {
     const place = await this.pickCity();
     if (!place || !this.active) return;
-    const durations = ["Until cleared", "Until tomorrow"] as const;
+    const durations = overrideDurations();
     const picker = new Picker<(typeof durations)[number]>(
       this.app,
       "Remember " + place.city + " on this device",
       (query) =>
-        durations.filter((d) => d.toLowerCase().includes(query.toLowerCase())),
-      (d) => [d],
+        durations.filter((option) =>
+          option.label.toLowerCase().includes(query.toLowerCase()),
+        ),
+      (option) => [option.label, option.detail],
     );
     this.dialog = picker;
     const duration = await picker.pick();
     if (!duration || !this.active) return;
-    const today = new Date();
-    const expiresAt =
-      duration === "Until tomorrow"
-        ? new Date(
-            today.getFullYear(),
-            today.getMonth(),
-            today.getDate() + 1,
-          ).getTime()
-        : null;
+    let { expiresAt } = duration;
+    if (expiresAt === undefined) {
+      expiresAt = await new Promise<number | undefined>((resolve) => {
+        this.dialog = new OverrideDateModal(this.app, resolve);
+        this.dialog.open();
+      });
+    }
+    if (expiresAt === undefined || !this.active) return;
+    if (expiresAt !== null && expiresAt <= Date.now())
+      throw new Error("That date has passed. Choose a new override date.");
     this.app.saveLocalStorage(overrideKey, {
       ...placeRef(place),
       expiresAt,
@@ -405,15 +368,14 @@ export default class PlaceStampPlugin extends Plugin {
         const note = read();
         return note.tokens.length ? note : undefined;
       },
-      askPermission: async () => {
-        if (!autoFillCurrent) return this.allowLookup();
-        new Notice(
-          "Daily note location is empty. Set a place override or allow GeoJS, then run Fill place placeholders.",
-        );
-        return false;
-      },
       accept: (result, { tokens }) => {
-        if (result.source === "No override") return;
+        if (result.source === "No override") {
+          if (!autoFillCurrent)
+            new Notice(
+              "No offline location found. Set a place override or add note coordinates.",
+            );
+          return;
+        }
         const edits = replacements(
           editor.getValue(),
           tokens,

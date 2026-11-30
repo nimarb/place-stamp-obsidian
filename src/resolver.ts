@@ -41,7 +41,6 @@ interface NoteContext {
 interface Request<T extends NoteContext> {
   mode: "fill" | "suggest" | "override";
   context(): T | undefined;
-  askPermission?(): Promise<boolean>;
   // Consume the result in the same turn as the final context and consent checks.
   accept(result: Resolution, context: T): void;
 }
@@ -53,7 +52,6 @@ export async function resolvePlace<T extends NoteContext>(
   let checkedWifi = false,
     ssid: string | undefined;
   let refreshedMappings = false;
-  let permission: boolean | undefined;
   let ip: PromiseSettledResult<LocationEstimate> | undefined;
   for (;;) {
     const context = request.context();
@@ -93,22 +91,13 @@ export async function resolvePlace<T extends NoteContext>(
     const place = mappedCity(mappings, ssid);
     if (place && ssid)
       return request.accept({ source: "Wi-Fi mapping", ssid, place }, context);
-    if (request.mode === "override")
+    const offline = request.mode === "override" || !sources.ipAllowed();
+    if (offline) {
+      if (request.mode === "suggest" || ip) return;
       return request.accept(
         { source: "No override", manual, ssid, checkedWifi },
         context,
       );
-    if (permission === false) return;
-    if (!sources.ipAllowed()) {
-      if (
-        request.mode !== "fill" ||
-        !request.askPermission ||
-        permission !== undefined ||
-        ip
-      )
-        return;
-      permission = await request.askPermission();
-      continue;
     }
     if (!ip) {
       try {

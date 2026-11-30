@@ -77,12 +77,23 @@ test("the vault switch takes effect immediately, including during lookups and on
   }
 });
 
+test("manual fill with GeoJS disabled stays offline and reports the missing location without a dialog", async () => {
+  const host = await setup(template, "journal.md", null, false);
+  host.run();
+  await Bun.sleep(0);
+  expect(host.notices).toEqual([
+    "No offline location found. Set a place override or add note coordinates.",
+  ]);
+  expect(host.requests).toBe(0);
+  expect(host.text).toBe(template);
+});
+
 test("automatic daily fills use offline sources and respect the device's GeoJS opt-in", async () => {
   const noConsent = await setup(template, "journals/today.md", null, false);
   await noConsent.dailyNote();
   expect(noConsent.requests).toBe(0);
   expect(noConsent.saves).toBe(0);
-  expect(noConsent.notices.pop()).toContain("Set a place override");
+  expect(noConsent.notices).toEqual([]);
   const local = new Map([
     [
       "place-stamp:place-override",

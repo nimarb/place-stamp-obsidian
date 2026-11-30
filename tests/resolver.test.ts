@@ -9,7 +9,6 @@ const estimate: LocationEstimate = { countryCode: "FR" };
 function fixture() {
   const wifi = Promise.withResolvers<string | undefined>();
   const ip = Promise.withResolvers<LocationEstimate>();
-  const permission = Promise.withResolvers<boolean>();
   const state = {
     mappings: [mapping],
     manual: undefined as unknown,
@@ -18,7 +17,7 @@ function fixture() {
     current: true,
     needCity: true,
   };
-  const calls = { wifi: 0, ip: 0, prompt: 0 };
+  const calls = { wifi: 0, ip: 0 };
   const sources = {
     manual: () => readOverride(state.manual),
     mappings: () => state.mappings,
@@ -43,17 +42,13 @@ function fixture() {
               needCity: state.needCity,
             }
           : undefined,
-      askPermission: () => {
-        calls.prompt++;
-        return permission.promise;
-      },
       accept: (value) => {
         result = value;
       },
     });
     return result;
   };
-  return { state, calls, wifi, ip, permission, run };
+  return { state, calls, wifi, ip, run };
 }
 
 for (const mode of ["fill", "suggest"] as const) {
@@ -75,7 +70,7 @@ for (const mode of ["fill", "suggest"] as const) {
           }[source],
           place: { city: source === "wifi" ? "Munich" : "Berlin" },
         });
-        expect(f.calls).toEqual({ wifi: 1, ip: 0, prompt: 0 });
+        expect(f.calls).toEqual({ wifi: 1, ip: 0 });
       }
     },
   );
@@ -117,7 +112,6 @@ for (const mode of ["fill", "suggest"] as const) {
           });
         else expect(result).toBeUndefined();
         expect(f.calls.ip).toBe(change === "closed" ? 0 : 1);
-        expect(f.calls.prompt).toBe(0);
       }
     },
   );
@@ -136,7 +130,7 @@ test("coordinates win even with an override, with country-only and ocean results
     source: "Note coordinates",
     place: {},
   });
-  expect(f.calls).toEqual({ wifi: 0, ip: 0, prompt: 0 });
+  expect(f.calls).toEqual({ wifi: 0, ip: 0 });
 });
 test("override status stays offline and reports expiry, an unreadable record, or unmatched Wi-Fi", async () => {
   for (const [raw, status] of [
@@ -154,7 +148,7 @@ test("override status stays offline and reports expiry, an unreadable record, or
       ssid: "Other",
       checkedWifi: true,
     });
-    expect(f.calls).toEqual({ wifi: 1, ip: 0, prompt: 0 });
+    expect(f.calls).toEqual({ wifi: 1, ip: 0 });
   }
   const f = fixture();
   f.state.manual = manualOverride;
@@ -162,34 +156,15 @@ test("override status stays offline and reports expiry, an unreadable record, or
     source: "Device override",
     place: { city: "Munich" },
   });
-  expect(f.calls).toEqual({ wifi: 0, ip: 0, prompt: 0 });
-});
-test("only fill can prompt and a pending grant checks the current note before lookup", async () => {
-  const f = fixture();
-  f.state.allowed = false;
-  f.state.mappings = [];
-  expect(await f.run("suggest")).toBeUndefined();
-  expect(f.calls.prompt).toBe(0);
-  const pending = f.run("fill");
-  f.state.point = [52.52, 13.405];
-  f.state.allowed = true;
-  f.permission.resolve(true);
-  expect(await pending).toMatchObject({
-    source: "Note coordinates",
-    place: { city: "Berlin" },
-  });
-  expect(f.calls).toEqual({ wifi: 0, ip: 0, prompt: 1 });
+  expect(f.calls).toEqual({ wifi: 0, ip: 0 });
 });
 test("SSID and override misses fall through to GeoJS only with consent", async () => {
   for (const allow of [true, false]) {
     const f = fixture();
     f.state.manual = { ...mapping, expiresAt: 1 };
-    f.state.allowed = false;
+    f.state.allowed = allow;
     f.wifi.resolve("office");
     const pending = f.run("fill");
-    await Promise.resolve();
-    f.state.allowed = allow;
-    f.permission.resolve(allow);
     f.ip.resolve(estimate);
     const result = await pending;
     if (allow)
@@ -197,7 +172,7 @@ test("SSID and override misses fall through to GeoJS only with consent", async (
         source: "Approximate IP guess",
         place: { country: "France" },
       });
-    else expect(result).toBeUndefined();
-    expect(f.calls).toEqual({ wifi: 1, ip: Number(allow), prompt: 1 });
+    else expect(result?.source).toBe("No override");
+    expect(f.calls).toEqual({ wifi: 1, ip: Number(allow) });
   }
 });
